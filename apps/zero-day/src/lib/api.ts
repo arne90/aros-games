@@ -1,14 +1,24 @@
 import { Session, Snapshot, WalletData, Equip } from './types';
-import { FUNCTIONS_URL } from './supabase';
+import { FUNCTIONS_URL, isSupabaseConfigured } from './supabase';
+
+function requireGameApi(): string {
+  if (!isSupabaseConfigured || !FUNCTIONS_URL) {
+    throw new Error(
+      'Game server is not configured yet. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for Phase A.',
+    );
+  }
+  return FUNCTIONS_URL;
+}
 
 export async function callWallet(
   walletId: string,
   action: 'wallet' | 'buy' | 'equip',
   extra: Record<string, unknown> = {},
 ): Promise<WalletData> {
+  const url = requireGameApi();
   let res: Response;
   try {
-    res = await fetch(FUNCTIONS_URL, {
+    res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, walletId, ...extra }),
@@ -36,9 +46,10 @@ export async function callGame(
   action: string,
   extra: Record<string, unknown> = {},
 ): Promise<Snapshot & Record<string, unknown>> {
+  const url = requireGameApi();
   let res: Response;
   try {
-    res = await fetch(FUNCTIONS_URL, {
+    res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(
@@ -69,9 +80,10 @@ export async function callGameNoSession(
   action: string,
   extra: Record<string, unknown>,
 ): Promise<{ token: string; playerId: string; code: string; theme?: string }> {
+  const url = requireGameApi();
   let res: Response;
   try {
-    res = await fetch(FUNCTIONS_URL, {
+    res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action, ...extra }),

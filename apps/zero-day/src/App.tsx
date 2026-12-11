@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@aros-games/auth';
-import { supabase } from '@/lib/supabase';
+import { getSupabase, isSupabaseConfigured } from '@/lib/supabase';
 import { loadSession, saveSession, clearSession, loadWalletId } from '@/lib/session';
 import { callGame, callGameNoSession, callWallet } from '@/lib/api';
 import { Session, Snapshot, WalletData, Equip } from '@/lib/types';
@@ -59,8 +59,9 @@ export default function App() {
 
   // Realtime: refresh the snapshot whenever anything happens in the room.
   useEffect(() => {
-    if (!session) return;
+    if (!session || !isSupabaseConfigured) return;
     let active = true;
+    const supabase = getSupabase();
     const channel = supabase
       .channel(`room-${session.code}`)
       .on(
@@ -299,29 +300,40 @@ export default function App() {
               </p>
             </div>
             <AccountBar />
+            {!isSupabaseConfigured && (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-100/90">
+                Shared login works. Multiplayer rooms need the Phase A game API env
+                (<code className="text-amber-50">VITE_SUPABASE_*</code>) until the Firebase
+                game backend ships.
+              </div>
+            )}
             <div className="space-y-3">
               <button
                 onClick={() => { setPractice(false); setScreen('create'); }}
-                className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl px-4 py-4 text-lg transition-colors"
+                disabled={!isSupabaseConfigured}
+                className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl px-4 py-4 text-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Create a room
               </button>
               <button
                 onClick={() => setScreen('join')}
-                className="w-full border border-emerald-800 text-emerald-100 hover:bg-emerald-950 font-semibold rounded-xl px-4 py-4 text-lg transition-colors"
+                disabled={!isSupabaseConfigured}
+                className="w-full border border-emerald-800 text-emerald-100 hover:bg-emerald-950 font-semibold rounded-xl px-4 py-4 text-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Join a room
               </button>
               <button
                 onClick={() => { setPractice(true); setScreen('create'); }}
-                className="group w-full flex items-center justify-center gap-2 border border-sky-500/30 bg-sky-500/5 text-sky-100 hover:bg-sky-500/15 font-semibold rounded-xl px-4 py-3 transition-colors"
+                disabled={!isSupabaseConfigured}
+                className="group w-full flex items-center justify-center gap-2 border border-sky-500/30 bg-sky-500/5 text-sky-100 hover:bg-sky-500/15 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Bot className="w-4 h-4 text-sky-300 group-hover:scale-110 transition-transform" />
                 Practice vs bots
               </button>
               <button
                 onClick={() => setShowWardrobe(true)}
-                className="w-full flex items-center justify-center gap-2 border border-slate-700 text-slate-200 hover:bg-slate-900 font-semibold rounded-xl px-4 py-3 transition-colors"
+                disabled={!isSupabaseConfigured}
+                className="w-full flex items-center justify-center gap-2 border border-slate-700 text-slate-200 hover:bg-slate-900 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Shirt className="w-4 h-4" />
                 Customize character
