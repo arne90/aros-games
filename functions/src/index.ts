@@ -23,6 +23,7 @@ import { actorsNeeded, runBotStep } from './bots';
 setGlobalOptions({ region: 'europe-west1' });
 initializeApp();
 const db = getFirestore();
+db.settings({ ignoreUndefinedProperties: true });
 
 const corsHeaders: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -199,10 +200,13 @@ function pickColor(existing: string[]): string {
 }
 
 async function emit(roomId: string, kind: string, payload: Record<string, unknown> = {}) {
+  const cleanPayload = Object.fromEntries(
+    Object.entries(payload).filter(([, value]) => value !== undefined),
+  );
   await db.collection('zd_events').add({
     roomId,
     kind,
-    payload,
+    payload: cleanPayload,
     created_at: FieldValue.serverTimestamp(),
   });
 }
@@ -704,7 +708,11 @@ async function afterMove(
   await db.collection('zd_rooms').doc(roomId).update({
     status: finished ? 'finished' : 'playing',
   });
-  await emit(roomId, finished ? 'game_over' : 'tick', { winner: finished ? state.winner : undefined });
+  await emit(
+    roomId,
+    finished ? 'game_over' : 'tick',
+    finished && state.winner ? { winner: state.winner } : {},
+  );
   if (finished) await payOut(players, state);
   return buildSnapshot({ ...room, status: finished ? 'finished' : 'playing' }, players, me);
 }
@@ -808,6 +816,7 @@ async function buildSnapshot(
     ...(base.you as Record<string, unknown>),
     role,
     allies: allies.map((id) => ({ id, name: players.find((p) => p.id === id)?.name ?? id })),
+    hasVoted: Boolean(state.votes && me.id in state.votes),
   };
   if (state.phase === 'legislate_president' && state.presidentId === me.id) {
     you.hand = state.hand;

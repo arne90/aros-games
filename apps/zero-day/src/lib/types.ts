@@ -67,6 +67,8 @@ export interface Snapshot {
     investigation?: { targetId: string; role: RoleKind };
     wasInvestigated?: boolean;
     sawCards?: Side[];
+    /** True once this player has cast a vote in the current ballot. */
+    hasVoted?: boolean;
   };
   game?: GameView;
 }

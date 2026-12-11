@@ -35,7 +35,8 @@ export function GameTable({
   const you = snapshot.you;
   const me = snapshot.players.find((p) => p.id === you.id);
   const isSpectator = !g.aliveIds.includes(you.id) && g.phase !== 'game_over';
-  const myVoteIn = g.phase === 'vote' && g.votedCount !== null;
+  // Prefer explicit hasVoted — votedCount is non-null as soon as the ballot opens (even at 0).
+  const myVoteIn = g.phase === 'vote' && Boolean(you.hasVoted);
 
   const handleExecute = (playerId: string) => {
     const target = snapshot.players.find((p) => p.id === playerId);
