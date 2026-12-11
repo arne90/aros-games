@@ -1,0 +1,306 @@
+import { Snapshot, GameView, Side, Equip } from '@/lib/types';
+import { themeOrDefault } from '@/lib/themes';
+import { CharacterAvatar, mergeEquip } from '@/lib/characters';
+import { ShieldCheck, Bug, Hammer, Crown, Check, X, Skull, ShieldQuestion } from 'lucide-react';
+import { PolicyCard } from './PolicyBoard';
+
+export function GameOver({ snapshot, onPlayAgain, onLeave }: {
+  snapshot: Snapshot;
+  onPlayAgain: () => void;
+  onLeave: () => void;
+}) {
+  const t = themeOrDefault(snapshot.theme);
+  const g: GameView = snapshot.game!;
+  const whiteWon = g.winner === 'white';
+  const roleOf = (id: string) => g.reveal?.find((r) => r.id === id)?.role;
+
+  return (
+    <div className="fixed inset-0 z-40 bg-black/90 overflow-y-auto p-4">
+      <div className={`${t.panel} border rounded-3xl p-6 max-w-md mx-auto my-8 text-center`}>
+        {whiteWon ? (
+          <ShieldCheck className="w-14 h-14 text-emerald-400 mx-auto" />
+        ) : (
+          <Bug className="w-14 h-14 text-red-400 mx-auto" />
+        )}
+        <h2 className={`text-3xl font-black mt-3 ${whiteWon ? 'text-emerald-400' : 'text-red-400'}`}>
+          {whiteWon ? 'White Hats win' : 'Black Hats win'}
+        </h2>
+        <p className={`mt-2 text-sm ${t.textDim}`}>
+          {whiteWon
+            ? g.exploitCount >= 6 ? 'Impossible — the Mainframe held.' : 'The Mainframe is fully patched. The Root is gone.'
+            : 'The Mainframe is compromised. The crew was never who you thought.'}
+        </p>
+
+        <div className={`mt-6 text-left space-y-1.5`}>
+          {g.practice && (
+            <p className={`text-xs ${t.textDim} text-center mb-2`}>Practice game with bots: smaller BTC payout.</p>
+          )}
+          {snapshot.players.map((p) => {
+            const role = roleOf(p.id);
+            const isRoot = role === 'root';
+            const isBlack = role === 'black' || role === 'root';
+            const youWere = p.id === snapshot.you.id;
+            const earned = youWere ? (whiteWon === isBlack ? (g.practice ? 5 : 25) : (g.practice ? 10 : 100)) : null;
+            return (
+              <div
+                key={p.id}
+                className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${t.panelBorder} ${
+                  isRoot ? 'ring-2 ring-red-500/60' : ''
+                } ${youWere ? 'bg-white/5' : ''}`}
+              >
+                <CharacterAvatar equip={mergeEquip((p as typeof p & { equipped?: Equip }).equipped)} size={36} />
+                {isBlack ? (
+                  <Bug className={`w-4 h-4 ${role === 'root' ? 'text-red-400' : 'text-red-400/70'}`} />
+                ) : (
+                  <ShieldCheck className="w-4 h-4 text-emerald-400/80" />
+                )}
+                <span className={`flex-1 text-sm font-semibold ${t.text}`}>
+                  {p.name}{youWere ? ' (you)' : ''}
+                </span>
+                {earned !== null && <span className="text-xs text-amber-400 font-mono">+{earned} BTC</span>}
+                <span className={`text-xs uppercase tracking-wide font-bold ${isBlack ? 'text-red-400' : 'text-emerald-400'}`}>
+                  {role === 'root' ? 'ROOT' : role === 'black' ? 'Black Hat' : 'White Hat'}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex gap-3 mt-6">
+          <button
+            onClick={onPlayAgain}
+            className={`flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-xl px-4 py-3 transition-colors`}
+          >
+            Back to the lobby
+          </button>
+          <button
+            onClick={onLeave}
+            className={`px-4 py-3 rounded-xl border ${t.panelBorder} ${t.text} hover:bg-white/5`}
+          >
+            Leave
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function PhaseHint({ snapshot }: { snapshot: Snapshot }) {
+  const g = snapshot.game!;
+  const text = phaseText(snapshot);
+  if (!text) return null;
+  const you = snapshot.you.alive && (
+    g.phase === 'vote' ||
+    (g.presidentId === snapshot.you.id && g.phase !== 'legislate_chancellor') ||
+    (g.chancellorId === snapshot.you.id && g.phase === 'legislate_chancellor')
+  );
+  return (
+    <div
+      key={g.phase}
+      role="status"
+      className={`flex items-center gap-3 rounded-2xl border px-4 py-3 animate-[slotIn_400ms_ease-out] ${
+        you ? 'bg-amber-400/10 border-amber-400/40 text-amber-100' : 'bg-white/[0.03] border-white/10 text-slate-300'
+      }`}
+    >
+      <span className={`relative flex h-2.5 w-2.5 shrink-0`}>
+        {you && <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-70 animate-ping" />}
+        <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${you ? 'bg-amber-400' : 'bg-slate-500'}`} />
+      </span>
+      <div className="min-w-0">
+        <div className={`text-[10px] font-bold uppercase tracking-[0.18em] ${you ? 'text-amber-300' : 'text-slate-500'}`}>
+          {you ? 'Your move' : g.botTurn ? 'A bot is thinking' : 'Waiting'}
+        </div>
+        <div className="text-sm sm:text-base font-medium leading-snug">{text}</div>
+      </div>
+    </div>
+  );
+}
+
+function phaseText(snapshot: Snapshot): string {
+  const g = snapshot.game!;
+  const isLead = g.presidentId === snapshot.you.id;
+  const isArchitect = g.chancellorId === snapshot.you.id;
+
+  switch (g.phase) {
+    case 'nominate':
+      return isLead
+        ? 'You are the Team Lead — pick an Architect from the seats.'
+        : 'Waiting for the Team Lead to nominate an Architect.';
+    case 'vote':
+      return 'Voting is open — approve the team or block it.';
+    case 'legislate_president':
+      return isLead
+        ? 'Discard one card face down. Pass the rest to the Architect.'
+        : 'The Team Lead is choosing which card to bury.';
+    case 'legislate_chancellor':
+      return isArchitect
+        ? 'Choose one card to enact. The other is buried.'
+        : 'The Architect is enacting a policy.';
+    case 'veto_proposed':
+      return isLead
+        ? 'The Architect wants to veto the whole hand. Accept?'
+        : 'The Architect proposed a veto — the Lead decides.';
+    case 'exec_investigate':
+      return isLead
+        ? 'Pick a player to background-check. You will see their true team.'
+        : 'The Team Lead is running a background check…';
+    case 'exec_peek':
+      return isLead
+        ? 'You may inspect the next 3 cards in the deck.'
+        : 'The Team Lead is inspecting the firewall queue…';
+    case 'exec_pick':
+      return isLead
+        ? 'Hand-pick the next Team Lead.'
+        : 'The Team Lead is choosing their successor…';
+    case 'exec_execute':
+      return isLead
+        ? 'Revoke someone\'s access. If they are the Root, White Hats win — and you had better be sure.'
+        : 'The Team Lead is revoking someone\'s access…';
+    default:
+      return '';
+  }
+}
+
+export function HandPanel({ snapshot, onDiscard, onEnact, onVeto, busy }: {
+  snapshot: Snapshot;
+  onDiscard: (idx: number) => void;
+  onEnact: (idx: number) => void;
+  onVeto: () => void;
+  busy: boolean;
+}) {
+  const g = snapshot.game!;
+  const hand = snapshot.you.hand ?? [];
+  const t = themeOrDefault(snapshot.theme);
+  const isDiscard = g.phase === 'legislate_president';
+  const isEnact = g.phase === 'legislate_chancellor';
+
+  if (!hand.length) return null;
+
+  return (
+    <div className={`${t.panel} border rounded-2xl p-4`}>
+      <div className={`text-sm font-semibold ${t.text} mb-3 flex items-center gap-2`}>
+        {isDiscard ? <Crown className="w-4 h-4 text-amber-300" /> : <Hammer className="w-4 h-4 text-sky-300" />}
+        {isDiscard ? 'Your hand — pick one to BURY' : 'Your hand — pick one to ENACT'}
+      </div>
+      <div className="flex gap-3 justify-center">
+        {hand.map((side, i) => (
+          <PolicyCard
+            key={`${side}-${i}`}
+            side={side}
+            onClick={busy ? undefined : isDiscard ? () => onDiscard(i) : () => onEnact(i)}
+            size="lg"
+          />
+        ))}
+      </div>
+      {g.vetoUnlocked && isEnact && !g.vetoRequested && (
+        <button
+          onClick={onVeto}
+          disabled={busy}
+          className={`mt-4 w-full border ${t.panelBorder} rounded-xl px-4 py-2.5 text-sm font-semibold ${t.text} hover:bg-white/5 disabled:opacity-40`}
+        >
+          Propose veto — scrap the whole hand
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function VotePanel({ snapshot, onVote, busy }: {
+  snapshot: Snapshot;
+  onVote: (approve: boolean) => void;
+  busy: boolean;
+}) {
+  const g = snapshot.game!;
+  const t = themeOrDefault(snapshot.theme);
+  const votesSoFar = g.votedCount ?? 0;
+  const total = snapshot.players.filter((p) => g.aliveIds.includes(p.id)).length;
+  const nominee = snapshot.players.find((p) => p.id === g.chancellorId);
+  const lead = snapshot.players.find((p) => p.id === g.presidentId);
+
+  return (
+    <div className={`${t.panel} border rounded-2xl p-4`}>
+      <div className={`text-sm font-semibold ${t.text} flex items-center gap-2 mb-1`}>
+        <Hammer className="w-4 h-4 text-sky-300" />
+        Vote: {lead?.name} as Lead, {nominee?.name ?? '?'} as Architect
+      </div>
+      <div className={`text-xs ${t.textDim} mb-3`}>{votesSoFar} of {total} votes in.</div>
+      <div className="flex gap-3">
+        <button
+          onClick={() => onVote(true)}
+          disabled={busy}
+          className="flex-1 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl px-4 py-3 disabled:opacity-40"
+        >
+          <Check className="w-5 h-5" /> Approve
+        </button>
+        <button
+          onClick={() => onVote(false)}
+          disabled={busy}
+          className="flex-1 flex items-center justify-center gap-2 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl px-4 py-3 disabled:opacity-40"
+        >
+          <X className="w-5 h-5" /> Block
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function VetoPanel({ snapshot, onDecide, busy }: {
+  snapshot: Snapshot;
+  onDecide: (accept: boolean) => void;
+  busy: boolean;
+}) {
+  const t = themeOrDefault(snapshot.theme);
+  const isLead = snapshot.game!.presidentId === snapshot.you.id;
+  if (!isLead) return null;
+  return (
+    <div className={`${t.panel} border rounded-2xl p-4`}>
+      <div className={`text-sm font-semibold ${t.text} mb-3`}>The Architect proposed a veto.</div>
+      <div className="flex gap-3">
+        <button
+          onClick={() => onDecide(true)}
+          disabled={busy}
+          className="flex-1 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl px-4 py-3 disabled:opacity-40"
+        >
+          Accept veto
+        </button>
+        <button
+          onClick={() => onDecide(false)}
+          disabled={busy}
+          className={`flex-1 border ${t.panelBorder} ${t.text} font-bold rounded-xl px-4 py-3 hover:bg-white/5 disabled:opacity-40`}
+        >
+          Reject — enact a card
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export function PeekResult({ cards }: { cards: Side[] }) {
+  return (
+    <div className="bg-amber-500/10 border border-amber-500/40 rounded-2xl p-4">
+      <div className="text-sm font-semibold text-amber-300 flex items-center gap-2 mb-3">
+        <ShieldQuestion className="w-4 h-4" />
+        You inspected the next 3 cards. Keep it secret.
+      </div>
+      <div className="flex gap-2 justify-center">
+        {cards.map((s, i) => <PolicyCard key={i} side={s} size="sm" />)}
+      </div>
+    </div>
+  );
+}
+
+export function InvestigationResult({ role, targetName }: { role: string; targetName: string }) {
+  const isBlack = role === 'black' || role === 'root';
+  return (
+    <div className={`border rounded-2xl p-4 ${isBlack ? 'bg-red-500/10 border-red-500/40' : 'bg-emerald-500/10 border-emerald-500/40'}`}>
+      <div className="text-sm font-semibold flex items-center gap-2 mb-1 text-white">
+        <Skull className="w-4 h-4" />
+        Background check: {targetName}
+      </div>
+      <div className={`text-sm ${isBlack ? 'text-red-300' : 'text-emerald-300'}`}>
+        {isBlack ? 'BLACK HAT — they are with the saboteurs.' : 'WHITE HAT — they are (or claim to be) clean.'}
+      </div>
+      <div className="text-xs text-slate-400 mt-1">Investigation results can be lied about. Use them wisely.</div>
+    </div>
+  );
+}

@@ -1,0 +1,193 @@
+/*
+ * blackhat/bots.ts — computer players. A bot decides only from what a human in
+ * its seat could know: its role, its known allies, its own hand and checks,
+ * and the public record of teams and enacted cards.
+ */
+import {
+  type State,
+  type Side,
+  alivePlayers,
+  blacklist,
+  vetoUnlocked,
+  knownAllies,
+  ROOT_ELECTION_EXPLOITS,
+} from './rules.ts';
+import { type MoveInput, type ActResult, dispatch } from './engine.ts';
+
+export function actorsNeeded(state: State): string[] {
+  switch (state.phase) {
+    case 'game_over':
+      return [];
+    case 'vote':
+      return alivePlayers(state).filter((id) => !(state.votes && id in state.votes));
+    case 'legislate_chancellor':
+      return state.chancellorId ? [state.chancellorId] : [];
+    default:
+      return state.presidentId ? [state.presidentId] : [];
+  }
+}
+
+interface Mind {
+  me: string;
+  black: boolean;
+  root: boolean;
+  allies: Set<string>;
+  sus: (id: string) => number;
+}
+
+function mindOf(state: State, me: string): Mind {
+  const role = state.roles[me];
+  const allies = new Set(knownAllies(state, me));
+  const notes = state.botNotes?.[me] ?? {};
+  const scores = new Map<string, number>();
+  for (const h of state.history ?? []) {
+    const bad = h.card === 'black';
+    scores.set(h.archId, (scores.get(h.archId) ?? 0) + (bad ? 2 : -1));
+    scores.set(h.leadId, (scores.get(h.leadId) ?? 0) + (bad ? 1 : -0.5));
+  }
+  const noise = new Map(state.order.map((id) => [id, Math.random() * 0.6]));
+  return {
+    me,
+    // The Root without known allies plays like a cautious White Hat in public.
+    black: role === 'black' || (role === 'root' && allies.size > 0),
+    root: role === 'root',
+    allies,
+    sus: (id) => {
+      if (id === me) return -99;
+      if (notes[id]) return notes[id] === 'black' ? 50 : -50;
+      return (scores.get(id) ?? 0) + (noise.get(id) ?? 0);
+    },
+  };
+}
+
+const chance = (p: number) => Math.random() < p;
+const byLeastSus = (m: Mind) => (a: string, b: string) => m.sus(a) - m.sus(b);
+const pickRandom = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)];
+const rootOf = (state: State) => state.order.find((id) => state.roles[id] === 'root');
+
+function others(state: State, me: string): string[] {
+  return alivePlayers(state).filter((id) => id !== me);
+}
+
+function nominateFor(state: State, m: Mind): string {
+  const bl = blacklist(state);
+  const eligible = others(state, m.me).filter((id) => !bl.includes(id));
+  if (m.black) {
+    const root = rootOf(state);
+    if (state.exploitCount >= ROOT_ELECTION_EXPLOITS && root && m.allies.has(root) && eligible.includes(root)) return root;
+    const cleanAllies = eligible.filter((id) => m.allies.has(id) && m.sus(id) <= 1.5);
+    if (cleanAllies.length && chance(0.55)) return pickRandom(cleanAllies);
+    const whites = eligible.filter((id) => !m.allies.has(id));
+    if (whites.length) return whites.sort(byLeastSus(m))[0];
+  }
+  return [...eligible].sort(byLeastSus(m))[0];
+}
+
+function whiteApproves(state: State, m: Mind, lead: string, arch: string): boolean {
+  if (m.sus(arch) >= 50 || m.sus(lead) >= 50) return false;
+  const risk = m.sus(arch) + 0.5 * m.sus(lead);
+  if (state.failCount >= 2 && risk <= 3) return true;
+  if (state.exploitCount >= ROOT_ELECTION_EXPLOITS) return risk <= 0.3 && m.sus(arch) < 1.5;
+  return risk <= 1.5;
+}
+
+function voteFor(state: State, m: Mind): boolean {
+  const lead = state.presidentId!;
+  const arch = state.chancellorId!;
+  if (lead === m.me || arch === m.me) return true;
+  if (m.black) {
+    if (state.exploitCount >= ROOT_ELECTION_EXPLOITS && arch === rootOf(state)) return true;
+    if (m.allies.has(lead) || m.allies.has(arch)) return !chance(0.1);
+    return chance(0.15) ? !whiteApproves(state, m, lead, arch) : whiteApproves(state, m, lead, arch);
+  }
+  return whiteApproves(state, m, lead, arch);
+}
+
+// Early on, the Root sometimes plays a Patch to look trustworthy.
+function playsDirty(state: State, m: Mind): boolean {
+  if (m.root && state.exploitCount < 2) return chance(0.45);
+  return chance(0.88);
+}
+
+function discardFor(state: State, m: Mind, hand: Side[]): number {
+  const white = hand.indexOf('white');
+  const black = hand.indexOf('black');
+  if (m.black || m.root) {
+    if (white >= 0 && playsDirty(state, m)) return white;
+    return black >= 0 ? black : 0;
+  }
+  return black >= 0 ? black : 0;
+}
+
+function legislateFor(state: State, m: Mind, hand: Side[]): MoveInput {
+  const white = hand.indexOf('white');
+  const black = hand.indexOf('black');
+  const dirty = m.black || m.root;
+  if (!dirty && white < 0 && vetoUnlocked(state.exploitCount) && !state.vetoRequested) return { move: 'veto' };
+  if (dirty) {
+    if (black >= 0 && playsDirty(state, m)) return { move: 'enact', cardIdx: black };
+    return { move: 'enact', cardIdx: white >= 0 ? white : 0 };
+  }
+  return { move: 'enact', cardIdx: white >= 0 ? white : 0 };
+}
+
+function decide(state: State, me: string): MoveInput {
+  const m = mindOf(state, me);
+  const pool = others(state, me);
+  switch (state.phase) {
+    case 'nominate':
+      return { move: 'nominate', playerId: nominateFor(state, m) };
+    case 'vote':
+      return { move: 'vote', approve: voteFor(state, m) };
+    case 'legislate_president':
+      return { move: 'discard', cardIdx: discardFor(state, m, state.hand ?? []) };
+    case 'legislate_chancellor':
+      return legislateFor(state, m, state.chancellorHand ?? []);
+    case 'veto_proposed':
+      return { move: 'veto_decision', accept: !m.black && state.failCount < 2 };
+    case 'exec_peek':
+      return { move: 'peek' };
+    case 'exec_investigate': {
+      const open = pool.filter((id) => !state.investigated?.includes(id));
+      const nonAllies = open.filter((id) => !m.allies.has(id));
+      const target = m.black
+        ? pickRandom(nonAllies.length ? nonAllies : open)
+        : [...open].sort((a, b) => m.sus(b) - m.sus(a))[0];
+      return { move: 'investigate', playerId: target };
+    }
+    case 'exec_pick': {
+      const allies = pool.filter((id) => m.allies.has(id));
+      return { move: 'pick', playerId: m.black && allies.length ? pickRandom(allies) : [...pool].sort(byLeastSus(m))[0] };
+    }
+    case 'exec_execute': {
+      if (m.black) {
+        const whites = pool.filter((id) => !m.allies.has(id) && id !== rootOf(state));
+        return { move: 'execute', playerId: [...(whites.length ? whites : pool)].sort(byLeastSus(m))[0] };
+      }
+      return { move: 'execute', playerId: [...pool].sort((a, b) => m.sus(b) - m.sus(a))[0] };
+    }
+    default:
+      return { move: 'none' };
+  }
+}
+
+function remember(state: State, botId: string) {
+  const inv = state.lastInvestigation;
+  if (!inv || inv.byId !== botId) return;
+  state.botNotes = { ...(state.botNotes ?? {}), [botId]: { ...(state.botNotes?.[botId] ?? {}), [inv.targetId]: inv.side } };
+}
+
+// Plays every bot move that is due right now (all bot votes together, otherwise one bot action).
+export function runBotStep(state: State, isBot: (id: string) => boolean): ActResult & { acted: number } {
+  const due = actorsNeeded(state).filter(isBot);
+  const actors = state.phase === 'vote' ? due : due.slice(0, 1);
+  let acted = 0;
+  for (const id of actors) {
+    if (state.phase === 'game_over') break;
+    const res = dispatch(state, id, decide(state, id));
+    if (res.error) return { ...res, acted };
+    remember(state, id);
+    acted++;
+  }
+  return { acted };
+}

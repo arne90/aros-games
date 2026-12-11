@@ -1,0 +1,19 @@
+{
+  "name": "aros-games",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AROS games monorepo — shared Firebase auth and game apps for aros.com.co/games",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:zero-day": "npm run dev -w @aros-games/zero-day",
+    "build": "npm run build -w @aros-games/zero-day",
+    "build:zero-day": "npm run build -w @aros-games/zero-day",
+    "typecheck": "npm run typecheck -w @aros-games/firebase && npm run typecheck -w @aros-games/auth && npm run typecheck -w @aros-games/zero-day"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

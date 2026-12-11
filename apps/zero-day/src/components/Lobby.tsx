@@ -1,0 +1,214 @@
+import { useState } from 'react';
+import { Crown, LogOut, Play, Users, Copy, Check, BookOpen, Bot, Plus } from 'lucide-react';
+import { Snapshot, PublicPlayer, Equip } from '@/lib/types';
+import { HowToPlay } from './HowToPlay';
+import { themeOrDefault, THEMES } from '@/lib/themes';
+import { BASES, CharacterAvatar, mergeEquip } from '@/lib/characters';
+
+interface Props {
+  snapshot: Snapshot;
+  onStart: () => void;
+  onLeave: () => void;
+  onThemeChange: (t: string) => void;
+  onKick: (playerId: string) => void;
+  onAddBots: (count: number) => void;
+  busy: boolean;
+  error: string | null;
+  code: string;
+}
+
+export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAddBots, busy, error, code }: Props) {
+  const [copied, setCopied] = useState(false);
+  const [showRules, setShowRules] = useState(false);
+  const t = themeOrDefault(snapshot.theme);
+  const isHost = snapshot.you.isHost;
+  const count = snapshot.players.length;
+
+  const copyCode = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  return (
+    <div className={`min-h-screen ${t.bg} flex flex-col items-center justify-center p-4 gap-4`}>
+      <div className={`${t.panel} border rounded-2xl p-6 w-full max-w-2xl`}>
+        <div className="flex items-center justify-between mb-5">
+          <div>
+            <div className={`text-xs uppercase tracking-widest ${t.textDim} mb-1`}>Room code</div>
+            <button
+              onClick={copyCode}
+              className="flex items-center gap-2 group"
+              title="Copy room code"
+            >
+              <span className={`text-3xl font-mono font-bold tracking-[0.25em] ${t.text} group-hover:${t.accent}`}>
+                {code}
+              </span>
+              {copied ? <Check className="w-5 h-5 text-emerald-400" /> : <Copy className={`w-5 h-5 ${t.textDim} group-hover:text-white`} />}
+            </button>
+          </div>
+          <button
+            onClick={() => setShowRules(!showRules)}
+            className={`flex items-center gap-2 text-sm px-3 py-2 rounded-lg border ${t.panelBorder} ${t.text} hover:bg-white/5`}
+          >
+            <BookOpen className="w-4 h-4" />
+            How to play
+          </button>
+        </div>
+
+        <div className={`flex items-center gap-2 text-sm ${t.textDim} mb-3`}>
+          <Users className="w-4 h-4" />
+          {count} of 10 hackers connected — need 5 to start
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {snapshot.players.map((p) => (
+            <div
+              key={p.id}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border ${t.panelBorder} bg-black/20`}
+            >
+              <CharacterAvatar equip={mergeEquip(p.equipped)} size={40} />
+              <div className="flex-1 min-w-0">
+                <div className={`font-semibold truncate flex items-center gap-1.5 ${t.text}`}>
+                  <span className="truncate">{p.name}</span>
+                  {p.isBot && (
+                    <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-sky-300 bg-sky-400/10 px-1.5 py-0.5 rounded">
+                      <Bot className="w-3 h-3" /> bot
+                    </span>
+                  )}
+                </div>
+                <div className={`text-xs truncate ${t.textDim}`}>
+                  {BASES.find((b) => b.id === mergeEquip(p.equipped).base)?.name ?? 'Bootcamper'}
+                </div>
+                {p.isHost && (
+                  <div className={`flex items-center gap-1 text-xs ${t.accent}`}>
+                    <Crown className="w-3 h-3" /> host
+                  </div>
+                )}
+              </div>
+              {isHost && !p.isHost && (
+                <button
+                  onClick={() => onKick(p.id)}
+                  className={`text-xs ${t.textDim} hover:text-red-400 transition-colors`}
+                >
+                  remove
+                </button>
+              )}
+            </div>
+          ))}
+          {Array.from({ length: Math.max(0, 5 - count) }).map((_, i) => (
+            isHost ? (
+              <button
+                key={`empty-${i}`}
+                onClick={() => onAddBots(1)}
+                disabled={busy}
+                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dashed ${t.panelBorder} text-left opacity-60 hover:opacity-100 hover:bg-white/5 transition-all disabled:cursor-wait`}
+              >
+                <div className="w-9 h-9 rounded-full border-2 border-dashed border-slate-600 flex items-center justify-center">
+                  <Plus className="w-4 h-4 text-slate-400" />
+                </div>
+                <div className={`text-sm ${t.textDim}`}>waiting… or fill with a bot</div>
+              </button>
+            ) : (
+            <div
+              key={`empty-${i}`}
+              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dashed ${t.panelBorder} opacity-40`}
+            >
+              <div className="w-9 h-9 rounded-full border-2 border-dashed border-slate-600" />
+              <div className={`text-sm ${t.textDim}`}>waiting…</div>
+            </div>
+            )
+          ))}
+        </div>
+
+        {isHost && count < 10 && (
+          <div className="flex flex-wrap items-center gap-2 mt-3">
+            <button
+              onClick={() => onAddBots(1)}
+              disabled={busy}
+              className="flex items-center gap-2 text-sm px-3 py-2 rounded-lg border border-sky-400/30 text-sky-200 bg-sky-400/5 hover:bg-sky-400/15 transition-colors disabled:opacity-40"
+            >
+              <Bot className="w-4 h-4" /> Add a bot
+            </button>
+            {count < 5 && (
+              <button
+                onClick={() => onAddBots(5 - count)}
+                disabled={busy}
+                className={`text-sm px-3 py-2 rounded-lg ${t.textDim} hover:text-white transition-colors disabled:opacity-40`}
+              >
+                Fill to 5 with bots
+              </button>
+            )}
+            <span className={`text-xs ${t.textDim}`}>Games with bots pay a smaller BTC reward.</span>
+          </div>
+        )}
+
+        {error && (
+          <div className="mt-4 text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
+            {error}
+          </div>
+        )}
+
+        <div className="flex gap-3 mt-6">
+          {isHost && (
+            <button
+              onClick={onStart}
+              disabled={busy || count < 5}
+              className="flex-1 flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold rounded-xl px-4 py-3 transition-colors"
+            >
+              <Play className="w-4 h-4" />
+              Start the heist
+            </button>
+          )}
+          <button
+            onClick={onLeave}
+            disabled={busy}
+            className={`flex items-center justify-center gap-2 px-4 py-3 rounded-xl border ${t.panelBorder} ${t.text} hover:bg-white/5 transition-colors`}
+          >
+            <LogOut className="w-4 h-4" />
+            Leave
+          </button>
+        </div>
+      </div>
+
+      {isHost && (
+        <div className="w-full max-w-2xl">
+          <div className={`${t.panel} border rounded-2xl p-4`}>
+            <div className={`text-xs uppercase tracking-widest ${t.textDim} mb-2`}>Room theme</div>
+            <div className="flex gap-2 flex-wrap">
+              {Object.values(THEMES).map((th) => (
+                <button
+                  key={th.id}
+                  onClick={() => onThemeChange(th.id)}
+                  className={`px-3 py-1.5 rounded-lg text-sm border transition-all ${
+                    snapshot.theme === th.id
+                      ? `${th.patchColor} ${th.patchText} border-transparent font-semibold`
+                      : `${t.panelBorder} ${t.text} hover:bg-white/5`
+                  }`}
+                >
+                  {th.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showRules && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50" onClick={() => setShowRules(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="flex items-center justify-center">
+            <HowToPlay
+              theme={snapshot.theme}
+              onThemeChange={onThemeChange}
+              canChangeTheme={isHost}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
