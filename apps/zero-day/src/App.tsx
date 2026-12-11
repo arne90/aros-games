@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@aros-games/auth';
-import { getSupabase, isSupabaseConfigured } from '@/lib/supabase';
+import { isGameApiConfigured } from '@/lib/gameApi';
 import { loadSession, saveSession, clearSession, loadWalletId } from '@/lib/session';
 import { callGame, callGameNoSession, callWallet } from '@/lib/api';
 import { Session, Snapshot, WalletData, Equip } from '@/lib/types';
@@ -18,6 +18,7 @@ type Screen = 'home' | 'create' | 'join' | 'room';
 interface EmoteEvent {
   from: string;
   emoji: string;
+  at?: number;
 }
 
 export default function App() {
@@ -34,10 +35,10 @@ export default function App() {
   const [profile, setProfile] = useState({ name: '', avatar: 'terminal', color: 'emerald' });
   const [wallet, setWallet] = useState<WalletData | null>(null);
   const [showWardrobe, setShowWardrobe] = useState(false);
-  const [payoutNote, setPayoutNote] = useState<string | null>(null);
   const [practice, setPractice] = useState(false);
   const [botRetry, setBotRetry] = useState(0);
   const emoteRef = useRef(0);
+  const lastEmoteAt = useRef(0);
 
   const walletId = loadWalletId(user?.uid);
 
@@ -49,6 +50,10 @@ export default function App() {
 
   // Load wallet for the signed-in account (or device guest).
   useEffect(() => {
+    if (!isGameApiConfigured) {
+      setWallet({ btc: 0, owned: [], equipped: mergeEquip(null) });
+      return;
+    }
     callWallet(walletId, 'wallet')
       .then(setWallet)
       .catch(() => {
@@ -57,49 +62,44 @@ export default function App() {
       });
   }, [walletId]);
 
-  // Realtime: refresh the snapshot whenever anything happens in the room.
-  useEffect(() => {
-    if (!session || !isSupabaseConfigured) return;
-    let active = true;
-    const supabase = getSupabase();
-    const channel = supabase
-      .channel(`room-${session.code}`)
-      .on(
-        'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'events' },
-        (payload) => {
-          if (!active) return;
-          const kind = payload.new?.kind;
-          if (kind === 'emote') {
-            const p = payload.new?.payload as EmoteEvent | undefined;
-            if (p && p.from) {
-              emoteRef.current += 1;
-              setLatestEmote({ ...p, key: emoteRef.current } as EmoteEvent & { key: number });
-            }
-            return;
-          }
-          refresh();
-        },
-      )
-      .subscribe();
-    refresh();
-    return () => {
-      active = false;
-      supabase.removeChannel(channel);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.code]);
-
   const refresh = useCallback(async () => {
     const s = loadSession();
     if (!s) return;
     try {
       const snap = await callGame(s, 'snapshot');
+      const emote = (snap as Record<string, unknown>).latestEmote as EmoteEvent | undefined;
+      if (emote?.from && typeof emote.at === 'number' && emote.at > lastEmoteAt.current) {
+        lastEmoteAt.current = emote.at;
+        emoteRef.current += 1;
+        setLatestEmote({ from: emote.from, emoji: emote.emoji, at: emote.at });
+      }
       setSnapshot(snap as unknown as Snapshot);
+      setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Lost connection to the room.');
     }
   }, []);
+
+  // Poll snapshots while in a room (replaces Supabase realtime).
+  useEffect(() => {
+    if (!session || !isGameApiConfigured) return;
+    let active = true;
+    const tick = () => {
+      if (active) void refresh();
+    };
+    tick();
+    const timer = window.setInterval(tick, 1200);
+    const onFocus = () => tick();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') onFocus();
+    });
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [session?.code, refresh]);
 
   async function handleCreate(p: { name: string; avatar: string; color: string; equip: Equip }) {
     setBusy(true);
@@ -300,31 +300,24 @@ export default function App() {
               </p>
             </div>
             <AccountBar />
-            {!isSupabaseConfigured && (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-left text-xs text-amber-100/90">
-                Shared login works. Multiplayer rooms need the Phase A game API env
-                (<code className="text-amber-50">VITE_SUPABASE_*</code>) until the Firebase
-                game backend ships.
-              </div>
-            )}
             <div className="space-y-3">
               <button
                 onClick={() => { setPractice(false); setScreen('create'); }}
-                disabled={!isSupabaseConfigured}
+                disabled={!isGameApiConfigured}
                 className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl px-4 py-4 text-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Create a room
               </button>
               <button
                 onClick={() => setScreen('join')}
-                disabled={!isSupabaseConfigured}
+                disabled={!isGameApiConfigured}
                 className="w-full border border-emerald-800 text-emerald-100 hover:bg-emerald-950 font-semibold rounded-xl px-4 py-4 text-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Join a room
               </button>
               <button
                 onClick={() => { setPractice(true); setScreen('create'); }}
-                disabled={!isSupabaseConfigured}
+                disabled={!isGameApiConfigured}
                 className="group w-full flex items-center justify-center gap-2 border border-sky-500/30 bg-sky-500/5 text-sky-100 hover:bg-sky-500/15 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Bot className="w-4 h-4 text-sky-300 group-hover:scale-110 transition-transform" />
@@ -332,7 +325,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => setShowWardrobe(true)}
-                disabled={!isSupabaseConfigured}
+                disabled={!isGameApiConfigured}
                 className="w-full flex items-center justify-center gap-2 border border-slate-700 text-slate-200 hover:bg-slate-900 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Shirt className="w-4 h-4" />

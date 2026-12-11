@@ -1,13 +1,13 @@
 import { Session, Snapshot, WalletData, Equip } from './types';
-import { FUNCTIONS_URL, isSupabaseConfigured } from './supabase';
+import { GAME_API_URL, isGameApiConfigured } from './gameApi';
 
 function requireGameApi(): string {
-  if (!isSupabaseConfigured || !FUNCTIONS_URL) {
+  if (!isGameApiConfigured || !GAME_API_URL) {
     throw new Error(
-      'Game server is not configured yet. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY for Phase A.',
+      'Game server is not configured. Set VITE_GAME_API_URL or use the baked Cloud Function URL.',
     );
   }
-  return FUNCTIONS_URL;
+  return GAME_API_URL;
 }
 
 export async function callWallet(
@@ -70,8 +70,11 @@ export async function callGame(
   if (!res.ok) {
     throw new Error(String(body.error ?? `Request failed (${res.status})`));
   }
-  if (typeof body.code !== 'string' || typeof body.status !== 'string' || !Array.isArray(body.players)) {
-    throw new Error('The server sent an unexpected response shape.');
+  // Snapshot responses include code/status/players; ok-only actions (start, leave, …) do not.
+  if ('players' in body || 'status' in body) {
+    if (typeof body.code !== 'string' || typeof body.status !== 'string' || !Array.isArray(body.players)) {
+      throw new Error('The server sent an unexpected response shape.');
+    }
   }
   return body as unknown as Snapshot & Record<string, unknown>;
 }
