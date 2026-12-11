@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Snapshot, RoleKind } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
-import { ShieldCheck, Bug, Zap, Eye } from 'lucide-react';
-import { PolicyCard } from './PolicyBoard';
+import { ShieldCheck, Bug, Eye } from 'lucide-react';
 
 const ROLE_INFO: Record<RoleKind, { title: string; team: 'white' | 'black'; blurb: string }> = {
   white: {
@@ -22,12 +21,35 @@ const ROLE_INFO: Record<RoleKind, { title: string; team: 'white' | 'black'; blur
   },
 };
 
+function dismissKey(snapshot: Snapshot): string {
+  return `zd-role-dismiss:${snapshot.code}:${snapshot.you.role ?? ''}`;
+}
+
 export function RoleReveal({ snapshot }: { snapshot: Snapshot }) {
+  const key = dismissKey(snapshot);
   const [revealed, setRevealed] = useState(false);
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(key) === '1';
+    } catch {
+      return false;
+    }
+  });
   const t = themeOrDefault(snapshot.theme);
   const role = snapshot.you.role ?? 'white';
   const info = ROLE_INFO[role];
   const isBlack = info.team === 'black';
+
+  if (dismissed) return null;
+
+  function continueToTable() {
+    try {
+      sessionStorage.setItem(key, '1');
+    } catch {
+      // private mode — still dismiss for this mount
+    }
+    setDismissed(true);
+  }
 
   return (
     <div className="fixed inset-0 z-50 bg-black/95 flex items-center justify-center p-4">
@@ -43,6 +65,7 @@ export function RoleReveal({ snapshot }: { snapshot: Snapshot }) {
               Make sure nobody is looking. Tap the card when it&apos;s just you.
             </p>
             <button
+              type="button"
               onClick={() => setRevealed(true)}
               className="w-40 h-60 mx-auto rounded-2xl bg-slate-800 border-2 border-slate-500 flex items-center justify-center hover:border-white transition-all hover:scale-105 shadow-2xl"
             >
@@ -71,6 +94,13 @@ export function RoleReveal({ snapshot }: { snapshot: Snapshot }) {
                 You have no allies. Nobody knows who you are.
               </div>
             )}
+            <button
+              type="button"
+              onClick={continueToTable}
+              className="mt-6 w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl px-4 py-3 transition-colors"
+            >
+              Continue to the table
+            </button>
           </>
         )}
       </div>
