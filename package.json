@@ -15,5 +15,8 @@
   },
   "engines": {
     "node": ">=22"
+  },
+  "devDependencies": {
+    "firebase-tools": "^15.39.0"
   }
 }
