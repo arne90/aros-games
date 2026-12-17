@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { useAuth } from '@aros-games/auth';
+import { useGameIdentity } from '@/lib/useGameIdentity';
 import { LogIn, LogOut, UserRound } from 'lucide-react';
+import type { WalletData } from '@/lib/types';
 
-export function AccountBar() {
+export function AccountBar({ wallet, onSaveName }: { wallet: WalletData | null; onSaveName: (name: string) => Promise<void> }) {
   const {
     user,
     loading,
@@ -12,8 +13,11 @@ export function AccountBar() {
     signInAsGuest,
     linkGoogle,
     signOut,
-  } = useAuth();
+  } = useGameIdentity();
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState('');
+  const [inviteLink, setInviteLink] = useState<{ uid: string; url: string; copied: boolean } | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
   async function run(action: () => Promise<void>) {
@@ -22,7 +26,7 @@ export function AccountBar() {
     try {
       await action();
     } catch (e) {
-      setLocalError(e instanceof Error ? e.message : 'Sign-in failed.');
+      setLocalError(e instanceof Error ? e.message : 'Could not complete the request.');
     } finally {
       setBusy(false);
     }
@@ -84,7 +88,7 @@ export function AccountBar() {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-emerald-100">
-            {user.displayName || (user.isAnonymous ? 'Guest player' : 'Signed in')}
+            {wallet?.displayName || user.displayName || (user.isAnonymous ? 'Guest player' : 'Signed in')}
           </p>
           <p className="truncate text-xs text-emerald-500/80">
             {user.isAnonymous ? 'Guest · link Google to keep progress' : user.email || user.uid}
@@ -109,6 +113,38 @@ export function AccountBar() {
         >
           Link Google account
         </button>
+      )}
+      {!user.isAnonymous && wallet?.uid && (
+        <div className="space-y-2 border-t border-emerald-900 pt-2">
+          <div className="flex flex-wrap gap-3 text-xs font-semibold text-emerald-300">
+            <button type="button" className="underline" disabled={busy} aria-expanded={editing} onClick={() => {
+              if (!editing) setName(wallet.displayName ?? user.displayName?.trim().split(/\s+/)[0]?.slice(0, 20) ?? '');
+              setEditing(!editing);
+            }}>Display name</button>
+            <button type="button" className="underline" onClick={async () => {
+              const url = new URL(window.location.pathname, window.location.origin);
+              url.searchParams.set('ref', user.uid);
+              let copied = false;
+              try { await navigator.clipboard.writeText(url.href); copied = true; } catch { /* Show the link for manual copying. */ }
+              setInviteLink({ uid: user.uid, url: url.href, copied });
+            }}>Invite friends</button>
+          </div>
+          {editing && (
+            <form className="flex gap-2" onSubmit={(event) => {
+              event.preventDefault();
+              void run(async () => { await onSaveName(name.trim()); setEditing(false); });
+            }}>
+              <input aria-label="Display name" autoFocus required maxLength={20} value={name} onChange={(event) => setName(event.target.value)}
+                className="min-w-0 flex-1 rounded border border-emerald-800 bg-slate-950 px-2 py-1 text-sm text-emerald-100" />
+              <button type="submit" className="rounded bg-emerald-400 px-2 py-1 text-xs font-bold text-slate-950 disabled:opacity-60"
+                disabled={busy || !name.trim()}>Save</button>
+            </form>
+          )}
+          {inviteLink?.uid === user.uid && (inviteLink.copied
+            ? <p className="text-xs text-emerald-300" role="status">Invite link copied. You both earn 300 BTC after their first game.</p>
+            : <input readOnly aria-label="Copy this invite link" value={inviteLink.url} onFocus={(event) => event.target.select()}
+                className="w-full rounded border border-emerald-800 bg-slate-950 px-2 py-1 text-xs text-emerald-100" />)}
+        </div>
       )}
       {(localError || error) && (
         <p className="text-xs text-red-400">{localError || error}</p>

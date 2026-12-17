@@ -1,6 +1,9 @@
 import { CacheOpenResult, Session, Snapshot, WalletData } from './types';
 import { GAME_API_URL, isGameApiConfigured } from './gameApi';
 import { CACHE_TIER_IDS, CACHE_TIERS } from '@catalog';
+import { getFirebaseAuth } from '@aros-games/firebase';
+import { readFirebaseConfig } from './firebaseConfig';
+import { readLegacyGuestWallet } from './session';
 
 export class GameApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -17,26 +20,36 @@ function requireGameApi(): string {
   return GAME_API_URL;
 }
 
-type WalletAction = 'wallet' | 'buy' | 'equip' | 'buy_cache' | 'craft';
+async function post(body: Record<string, unknown>, expectedAccount?: string | null): Promise<Response> {
+  const url = requireGameApi();
+  const config = readFirebaseConfig();
+  const auth = config && getFirebaseAuth(config);
+  await auth?.authStateReady();
+  const user = auth && auth.currentUser;
+  if (expectedAccount !== undefined && expectedAccount !== (user && !user.isAnonymous ? user.uid : null)) {
+    throw new Error('Your account changed. Try again.');
+  }
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (user && !user.isAnonymous && 'walletId' in body) body.guestWalletId = readLegacyGuestWallet();
+  try {
+    if (user) headers.Authorization = `Bearer ${await user.getIdToken()}`;
+    return await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  } catch {
+    throw new Error('Could not reach the game server. Check your connection.');
+  }
+}
 
-export function callWallet(walletId: string, action: WalletAction, extra?: Record<string, unknown>): Promise<WalletData>;
-export function callWallet(walletId: string, action: 'open_cache', extra: { tier: string }): Promise<CacheOpenResult>;
+type WalletAction = 'wallet' | 'buy' | 'equip' | 'buy_cache' | 'craft' | 'profile' | 'grant' | 'redeem_invite' | 'gift' | 'ack_notices';
+
+export function callWallet(walletId: string, action: WalletAction, extra?: Record<string, unknown>, expectedAccount?: string | null): Promise<WalletData>;
+export function callWallet(walletId: string, action: 'open_cache', extra: { tier: string }, expectedAccount?: string | null): Promise<CacheOpenResult>;
 export async function callWallet(
   walletId: string,
   action: WalletAction | 'open_cache',
   extra: Record<string, unknown> = {},
+  expectedAccount?: string | null,
 ): Promise<WalletData | CacheOpenResult> {
-  const url = requireGameApi();
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, walletId, ...extra }),
-    });
-  } catch {
-    throw new Error('Could not reach the game server. Check your connection.');
-  }
+  const res = await post({ ...extra, action, walletId }, expectedAccount);
   let body: Record<string, unknown>;
   try {
     body = await res.json();
@@ -44,7 +57,7 @@ export async function callWallet(
     throw new Error(`The server sent an unreadable response (${res.status}).`);
   }
   if (!res.ok) {
-    throw new Error(String(body.error ?? `Request failed (${res.status})`));
+    throw new GameApiError(String(body.error ?? `Request failed (${res.status})`), res.status);
   }
   const wallet = (action === 'open_cache' ? body?.wallet : body) as Partial<WalletData> | undefined;
   if (typeof wallet?.btc !== 'number' || !Array.isArray(wallet.owned) || typeof wallet.equipped !== 'object' || wallet.equipped === null) {
@@ -70,21 +83,7 @@ export async function callGame(
   action: string,
   extra: Record<string, unknown> = {},
 ): Promise<Snapshot & Record<string, unknown>> {
-  const url = requireGameApi();
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        session
-          ? { action, code: session.code, token: session.token, ...extra }
-          : { action, ...extra },
-      ),
-    });
-  } catch {
-    throw new Error('Could not reach the game server. Check your connection.');
-  }
+  const res = await post(session ? { ...extra, action, code: session.code, token: session.token } : { ...extra, action });
   let body: Record<string, unknown>;
   try {
     body = await res.json();
@@ -106,18 +105,9 @@ export async function callGame(
 export async function callGameNoSession(
   action: string,
   extra: Record<string, unknown>,
+  expectedAccount?: string | null,
 ): Promise<{ token: string; playerId: string; code: string; theme?: string }> {
-  const url = requireGameApi();
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, ...extra }),
-    });
-  } catch {
-    throw new Error('Could not reach the game server. Check your connection.');
-  }
+  const res = await post({ ...extra, action }, expectedAccount);
   let body: Record<string, unknown>;
   try {
     body = await res.json();
@@ -125,7 +115,7 @@ export async function callGameNoSession(
     throw new Error(`The server sent an unreadable response (${res.status}).`);
   }
   if (!res.ok) {
-    throw new Error(String(body.error ?? `Request failed (${res.status})`));
+    throw new GameApiError(String(body.error ?? `Request failed (${res.status})`), res.status);
   }
   if (typeof body.token !== 'string' || typeof body.playerId !== 'string' || typeof body.code !== 'string') {
     throw new Error('The server sent an unexpected response shape.');

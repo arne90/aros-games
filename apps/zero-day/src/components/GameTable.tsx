@@ -17,6 +17,8 @@ interface Props {
   snapshot: Snapshot;
   onMove: (move: string, extra?: Record<string, unknown>) => void;
   onEmote: (id: string) => void;
+  onMarkAfk: (id: string) => void;
+  onBack: () => void;
   onPlayAgain: () => void;
   onLeave: (decrypt?: boolean) => void;
   busy: boolean;
@@ -26,7 +28,7 @@ interface Props {
 }
 
 export function GameTable({
-  snapshot, onMove, onEmote, onPlayAgain, onLeave, busy, pending, error, latestEmote,
+  snapshot, onMove, onEmote, onMarkAfk, onBack, onPlayAgain, onLeave, busy, pending, error, latestEmote,
 }: Props) {
   const t = themeOrDefault(snapshot.theme);
   const g = snapshot.game!;
@@ -105,6 +107,12 @@ export function GameTable({
         <div className="grid gap-3 lg:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] xl:grid-cols-[minmax(0,1fr)_440px] items-start">
         <div className="space-y-3 lg:space-y-4 min-w-0">
         <PhaseHint snapshot={snapshot} />
+        {you.afk && snapshot.status === 'playing' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+            <p>{g.practice ? 'A bot is covering your seat. This game earns practice rewards.' : 'Your seat is marked AFK. Return before a bot moves to keep standard rewards.'}</p>
+            <button type="button" disabled={busy} onClick={onBack} className="rounded-lg bg-amber-300 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-50">I&apos;m back</button>
+          </div>
+        )}
 
         {you.wasInvestigated && (
           <div className="text-sm text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
@@ -165,6 +173,8 @@ export function GameTable({
               onPick={(id) => onMove('pick', { playerId: id })}
               onInvestigate={(id) => onMove('investigate', { playerId: id })}
               onExecute={handleExecute}
+              onMarkAfk={onMarkAfk}
+              busy={busy}
             />
           </div>
           <GameLog snapshot={snapshot} />

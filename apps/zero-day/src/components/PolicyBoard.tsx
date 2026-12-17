@@ -80,7 +80,7 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
         slots={exploitSlots}
         marker={3}
       />
-      <div className={`mt-3 flex items-center gap-1.5 text-xs ${t.textDim}`}>
+      <div className={`mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm ${t.textDim}`}>
         <VoteTracker fails={g.failCount} pulse={failedPulse} dim={t.textDim} accentBg={t.accentBg} />
       </div>
       {g.exploitCount >= 3 && (
@@ -140,10 +140,11 @@ function VoteTracker({ fails, pulse, dim, accentBg }: {
 }) {
   return (
     <>
-      <span className={dim}>Failed votes:</span>
+      <strong className="text-white">Failed votes <span className="font-mono">{fails}/3</span></strong>
       {[0, 1, 2].map((i) => (
         <span
           key={i}
+          aria-hidden="true"
           className={`relative inline-block w-3 h-3 shrink-0 rounded-full border ${i < fails ? `${accentBg} border-transparent` : 'border-white/20'}`}
         >
           {pulse && i >= pulse.from && i < pulse.to && (
@@ -151,7 +152,7 @@ function VoteTracker({ fails, pulse, dim, accentBg }: {
           )}
         </span>
       ))}
-      <span className={dim}>— 3 enacts the top card.</span>
+      <span className={dim}>At 3, the top card is enacted (Chaos).</span>
     </>
   );
 }

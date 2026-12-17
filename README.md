@@ -31,6 +31,23 @@ The Vite client reads `VITE_GAME_API_URL` or falls back to the URL above. It pol
 4. Copy `.env.example` to `apps/zero-day/.env.local` and fill in the Firebase web config (game API URL is optional).
 5. `npm install` then `npm run dev:zero-day`.
 
+### Local emulator development
+
+Use JDK 21 and start the emulators from the repository root:
+
+```sh
+npm --prefix functions run build
+npx firebase emulators:start --only auth,firestore,functions --project demo-zeroday
+```
+
+In another terminal, run:
+
+```sh
+VITE_GAME_API_URL=http://127.0.0.1:5001/demo-zeroday/europe-west1/game npm run dev:zero-day
+```
+
+Open `http://127.0.0.1:4821/games/zero-day/`. With the local API URL, Vite's development server connects to the Auth emulator on port 9099 without production Firebase credentials.
+
 ## Shipping
 
 Merging to `main` is the whole release:

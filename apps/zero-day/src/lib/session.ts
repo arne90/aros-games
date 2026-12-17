@@ -24,18 +24,47 @@ function migrateLegacyKeys() {
 }
 migrateLegacyKeys();
 
-/**
- * The wallet API only accepts UUID ids. When signed in, keep a stable
- * per-account UUID in localStorage.
- */
+const walletStorageKey = (uid?: string | null) => uid ? `${WALLET_KEY}:${uid}` : WALLET_KEY;
+const validWalletId = (id: string | null): id is string => !!id && /^[0-9a-f-]{36}$/i.test(id);
+
 export function loadWalletId(preferredUid?: string | null): string {
-  const storageKey = preferredUid ? `${WALLET_KEY}:${preferredUid}` : WALLET_KEY;
-  let id = localStorage.getItem(storageKey);
-  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) {
-    id = crypto.randomUUID();
-    localStorage.setItem(storageKey, id);
+  const storageKey = walletStorageKey(preferredUid);
+  const id = localStorage.getItem(storageKey);
+  if (validWalletId(id)) return id;
+  const created = crypto.randomUUID();
+  localStorage.setItem(storageKey, created);
+  return created;
+}
+
+export function replaceGuestWallet(uid: string | null | undefined, claimedId: string) {
+  const storageKey = walletStorageKey(uid);
+  if (localStorage.getItem(storageKey) === claimedId) localStorage.setItem(storageKey, crypto.randomUUID());
+}
+
+export function readLegacyGuestWallet(): string | undefined {
+  const id = localStorage.getItem(WALLET_KEY);
+  return validWalletId(id) ? id : undefined;
+}
+
+const INVITE_KEY = 'zeroday-invite-ref';
+
+// Capture on entry, before a sign-in popup or navigation can discard the URL.
+try {
+  const url = new URL(window.location.href);
+  const ref = url.searchParams.get('ref');
+  if (ref !== null) {
+    url.searchParams.delete('ref');
+    window.history.replaceState(window.history.state, '', url.href);
+    if (/^[^/\s]{1,128}$/.test(ref)) localStorage.setItem(INVITE_KEY, ref);
   }
-  return id;
+} catch { /* Storage or history unavailable. */ }
+
+export function readInvite(): string | null {
+  try { return localStorage.getItem(INVITE_KEY); } catch { return null; }
+}
+
+export function clearInvite(ref: string) {
+  try { if (readInvite() === ref) localStorage.removeItem(INVITE_KEY); } catch { /* Storage unavailable. */ }
 }
 
 export function loadSession(): Session | null {

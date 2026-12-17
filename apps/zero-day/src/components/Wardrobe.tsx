@@ -21,7 +21,8 @@ interface Props extends CacheActions {
 
 const TABS = [
   ['market', 'Black Market'], ['base', 'Developer'], ['body', 'Body'], ['face', 'Face'], ['hair', 'Hair'],
-  ['head', 'Headgear'], ['eyes', 'Eyewear'], ['outfit', 'Outfit'], ['held', 'Holding'],
+  ['head', 'Headgear'], ['eyes', 'Eyewear'], ['faceMark', 'Face Marks'],
+  ['outfit', 'Outfit'], ['pattern', 'Patterns'], ['held', 'Holding'],
   ['flair', 'Flair'], ['achievements', 'Achievements'],
 ] as const;
 const FACE_TABS = [
@@ -146,8 +147,8 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
             </div>
           </aside>
 
-          <section className="flex min-h-0 flex-1 flex-col">
-            <nav aria-label="Wardrobe categories" className="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 pt-3 sm:px-6">
+          <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <nav aria-label="Wardrobe categories" className="no-scrollbar flex shrink-0 gap-1.5 overflow-x-auto px-3 pb-2 pt-3 sm:px-6 lg:flex-wrap">
               {TABS.map(([key, label]) => <TabButton key={key} active={tab === key} onClick={() => navigate(setTab, key)}>{label}</TabButton>)}
             </nav>
             {tab === 'face' && <nav aria-label="Face layers" className="no-scrollbar mx-3 mb-2 flex shrink-0 gap-1 overflow-x-auto rounded-xl bg-slate-800/60 p-1 sm:mx-6">
@@ -188,7 +189,13 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
                     <p className="mt-1.5 text-[11px] text-slate-500">Sets a matching free starting look. Every hairstyle, beard and outfit still works with both.</p>
                   </div>
                   {swatches('skin', 'Skin tone', SKINS)}
-                  {swatches('eyeColor', 'Eye color', { default: '#262626', ...EYE_COLORS })}
+                  {swatches('eyeColor', 'Eye color', { default: '#262626', ...EYE_COLORS,
+                    heterochromia: `linear-gradient(90deg, ${EYE_COLORS[shown.eyeColorLeft ?? ''] ?? EYE_COLORS.cyan} 50%, ${EYE_COLORS[shown.eyeColorRight ?? ''] ?? EYE_COLORS.amber} 50%)`,
+                  })}
+                  {shown.eyeColor === 'heterochromia' && <>
+                    {swatches('eyeColorLeft', 'Left eye (on screen)', EYE_COLORS)}
+                    {swatches('eyeColorRight', 'Right eye (on screen)', EYE_COLORS)}
+                  </>}
                   <div className="max-w-md">
                     <div className="mb-2 flex items-baseline justify-between">
                       <h3 className="text-sm font-semibold text-slate-200">Age</h3>
@@ -265,7 +272,7 @@ function ColorRow({ label, colors, value, onPick }: {
           <button key={id} onClick={() => onPick(id)} title={formatOption(id)} aria-label={`${label}: ${formatOption(id)}`}
             aria-pressed={value === id}
             className="h-8 w-8 rounded-full border-2 border-slate-600 hover:scale-110 aria-pressed:ring-2 aria-pressed:ring-white"
-            style={{ backgroundColor: color }} />
+            style={{ background: color }} />
         ))}
       </div>
     </div>

@@ -144,20 +144,67 @@ function makeupOverlay(makeup: string, fem: boolean): string {
   return s;
 }
 
-// Pupil centres (canvas coordinates) per eye shape, for the iris-colour overlay. Shapes not listed keep the default dark pupils.
-const PUPILS: Record<string, [number, number][]> = {
-  default: [[114, 112], [166, 112]],
-  surprised: [[114, 112], [166, 112]],
-  cry: [[114, 112], [166, 112]],
-  eyeRoll: [[114, 104], [166, 104]],
-  wink: [[114, 112]],
+// Coordinates are in the eye group's own space (translated by 84, 90).
+// Side and squint pupils are cut by the lids: clip the colour to DiceBear's path.
+const PUPILS: Record<string, readonly [side: 0 | 1, x: number, y: number][]> = {
+  default: [[0, 30, 22], [1, 82, 22]],
+  surprised: [[0, 30, 22], [1, 82, 22]],
+  cry: [[0, 30, 22], [1, 82, 22]],
+  eyeRoll: [[0, 30, 14], [1, 82, 14]],
+  wink: [[0, 30, 22]],
+  winkWacky: [[1, 82, 22]],
+  side: [[0, 32, 24], [1, 90, 24]],
+  squint: [[0, 30, 23], [1, 82, 23]],
 };
+type EyeTint = string | readonly [string, string];
 
-function eyeColorOverlay(shape: string, color: string | undefined): string {
-  if (!color) return '';
+// Avataaars packs symmetrical eyes into one path. Preserve the authored
+// contours, but split the subpaths so each eye can take its own tint.
+function tintEyePair(eyes: string, colors: readonly [string, string], opacity: number): string {
+  return eyes.replace(/<path ([^>]*?)d="([^"]+)"[^>]*\/>/, (tag: string, attrs: string, d: string) => {
+    const paths = d.split(/Z(?=M)/);
+    if (paths.length !== 2) return tag;
+    paths[0] += 'Z';
+    return paths.map((path, i) => `<path ${attrs}d="${path}" fill="${colors[i]}" stroke="#15131b" stroke-width="0.8" opacity="${opacity}"/>`).join('');
+  });
+}
+
+function coloredEyes(raw: string, shape: string, tint: EyeTint | undefined): string {
+  if (!tint) return raw;
+  const colors: readonly [string, string] = typeof tint === 'string' ? [tint, tint] : tint;
+  if (shape === 'hearts' || shape === 'xDizzy' || shape === 'closed' || shape === 'happy') {
+    return tintEyePair(raw, colors, shape === 'hearts' ? 0.96 : 0.8);
+  }
+  if (shape === 'cry') {
+    raw = raw.replace('fill="#92D9FF"', `fill="${colors[0]}" fill-opacity="0.65" stroke="#e0f2fe" stroke-opacity="0.7" stroke-width="0.9"`);
+  }
   const pupils = PUPILS[shape];
-  if (!pupils) return '';
-  return pupils.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="6.4" fill="${color}"/><circle cx="${x}" cy="${y}" r="3" fill="#0b0f14"/><circle cx="${x - 2}" cy="${y - 2.2}" r="1.5" fill="#ffffff" opacity="0.9"/>`).join('');
+  if (!pupils) return raw;
+  const irises = pupils.map(([side, x, y]) => `<circle cx="${x}" cy="${y}" r="5.9" fill="${colors[side]}" stroke="#15131b" stroke-opacity="0.75" stroke-width="1"/><circle cx="${x + 0.3}" cy="${y + 0.2}" r="2.65" fill="#12121b"/><circle cx="${x - 1.65}" cy="${y - 1.9}" r="1.25" fill="#fff" opacity="0.94"/>`).join('');
+  const clip = (shape === 'side' || shape === 'squint')
+    ? [...raw.matchAll(/<path d="([^"]+)"/g)].pop()?.[1]
+    : undefined;
+  const treatment = clip
+    ? `<defs><clipPath id="iris-shape"><path d="${clip}"/></clipPath></defs><g clip-path="url(#iris-shape)">${irises}</g>`
+    : irises;
+  const close = raw.lastIndexOf('</g>');
+  return close < 0 ? raw : raw.slice(0, close) + treatment + raw.slice(close);
+}
+
+function faceMarkOverlay(mark: string | undefined, skin: string): string {
+  switch (mark) {
+    case 'scar':
+      return '<path d="M172 124l-5 9 2 3-6 10" fill="none" stroke="#4b1927" stroke-opacity="0.72" stroke-width="3.5" stroke-linecap="round"/><path d="M173 125l-5 8 2 3-6 10" fill="none" stroke="#f9a8a0" stroke-opacity="0.72" stroke-width="1.35" stroke-linecap="round"/>';
+    case 'freckles':
+      // A low-key two-tone speckle that remains legible on dark skin.
+      return `<g fill="#4a271c" stroke="${skin === '#3f2417' || skin === '#5b3420' ? '#e5a078' : '#f8c892'}" stroke-width="0.6" opacity="0.85">${both('<circle cx="101" cy="129" r="1.9"/><circle cx="108" cy="131" r="1.6"/><circle cx="116" cy="127" r="1.5"/><circle cx="112" cy="137" r="1.3"/><circle cx="103" cy="136" r="1.25"/>')}<circle cx="136" cy="123" r="1.1"/><circle cx="142" cy="125" r="1.2"/></g>`;
+    case 'facepaint':
+      return both('<path d="M94 124q12 4 25 3l-2 5q-11 0-22-4Z" fill="#182235"/><path d="M97 132q10 3 19 3l-2 3q-10 0-16-3Z" fill="#0e7490"/>');
+    case 'cybertattoo':
+      return '<g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M184 121l-5 8h-12l-7 9h-5m25-6-4 9-7 5" stroke="#261a3c" stroke-width="4.3"/><path d="M184 121l-5 8h-12l-7 9h-5m25-6-4 9-7 5" stroke="#5eead4" stroke-width="1.4"/></g><circle cx="155" cy="138" r="2.2" fill="#99f6e4" stroke="#261a3c" stroke-width="1.2"/>';
+    default:
+      return '';
+  }
 }
 
 function earringsOverlay(earrings: string): string {
@@ -173,7 +220,78 @@ function earringsOverlay(earrings: string): string {
   }
 }
 
-function outfitOverlay(outfit: string, tint: string): string {
+// Traced from the avataaars body: the garment meets the shoulders without
+// extending past the silhouette. New tailoring is painted below the hair.
+const JACKET = 'M40 280v-9a72 72 0 0 1 72-72h4v-8q24 12 48 0v8h4a72 72 0 0 1 72 72v9Z';
+const SHOULDER_SEAMS = '<path d="M74 280q0-30 14-50m104 0q14 20 14 50" fill="none" stroke="#000" stroke-opacity=".24" stroke-width="2"/>';
+const NEW_OUTFITS = new Set(['circuithoodie', 'trenchcoat', 'bomber', 'fieldlabcoat', 'tracksuit', 'kimono', 'armoredvest', 'ribbedneck', 'pinstripesuit', 'leatherjacket']);
+
+function fabricPattern(pattern: string | undefined, fabric: string): string {
+  if (!fabric || !pattern || pattern === 'none') return '';
+  let print = '';
+  if (pattern === 'stripes') {
+    print = '<path d="M1 0v22m3-22v22" stroke="#fff" stroke-opacity=".27" stroke-width="1"/>';
+  } else if (pattern === 'camo') {
+    print = '<path d="M0 4h8l6 5-6 7H0Zm24 20-6-4 3-8 9-2 8 6v8Z" fill="#030712" opacity=".23"/><path d="m22 0 3 6-7 6-8-3 3-9ZM0 18l9-2 8 8H0Zm38-14-6 3-3-7h9Z" fill="#fff" opacity=".19"/>';
+  } else if (pattern === 'glitch') {
+    print = '<path d="M0 3h19v3H0Zm24 10h14v2H24ZM10 19h23v2H10Z" fill="#86f7df" opacity=".48"/><path d="M4 5h19v2H4Zm22 10h12v2H26ZM8 21h19v1H8Z" fill="#fb7185" opacity=".45"/><path d="M1 11h11m12-2h10" stroke="#0f172a" opacity=".4"/>';
+  } else return '';
+  return `<defs><clipPath id="fabric">${fabric}</clipPath><pattern id="fabric-print" width="${pattern === 'stripes' ? 12 : 38}" height="${pattern === 'stripes' ? 22 : 24}" patternUnits="userSpaceOnUse">${print}</pattern></defs><path d="M32 180H248V280H32Z" fill="url(#fabric-print)" clip-path="url(#fabric)"/>`;
+}
+
+function tailoredOutfit(outfit: string, tint: string, pattern: string | undefined): string {
+  const base = outfit === 'fieldlabcoat' ? '#e2e8ef' : tint;
+  const silhouette = `<path d="${JACKET}" fill="${base}"/>`;
+  const zip = (y: number, x = 140) => `<path d="M${x} ${y}v${280 - y}" stroke="#111827" stroke-width="6"/><path d="M${x} ${y}v${280 - y}" stroke="#cbd5e1" stroke-opacity=".65" stroke-width="2" stroke-dasharray="1 2"/><rect x="${x - 3}" y="${y + 3}" width="6" height="9" rx="2" fill="#cbd5e1" stroke="#475569" stroke-width="1.3"/>`;
+  const pocket = (x: number, y: number, w: number) => `<path d="M${x} ${y}h${w}l-1 13-5 3h-${w - 12}l-5-3Z" fill="#0f172a" fill-opacity=".19" stroke="#0f172a" stroke-opacity=".32" stroke-width="1.4"/><path d="M${x} ${y + 3}h${w}" stroke="#fff" stroke-opacity=".28"/>`;
+  const button = (x: number, y: number, fill = '#dbc6aa') => `<circle cx="${x}" cy="${y}" r="3" fill="${fill}" stroke="#111827" stroke-opacity=".5"/><path d="M${x - 1} ${y}h2" stroke="#111827" stroke-opacity=".6"/>`;
+  const collar = (fill: string) => `<path d="M113 194q27 10 54 0l6 13q-33 12-66 0Z" fill="${fill}" stroke="#0f172a" stroke-opacity=".32" stroke-width="1.5"/>`;
+  const lapel = (fill: string, w = 3) => both(`<path d="M115 194l-16 9-9 24 14 2-6 10 39 36-16-48Z" fill="${fill}" stroke="#0f172a" stroke-opacity=".28" stroke-width="${w / 2}" stroke-linejoin="round"/><path d="m115 200-13 22h7m-6 16 24 26" fill="none" stroke="#fff" stroke-opacity=".19" stroke-width="1.4"/>`);
+  let details = '';
+  switch (outfit) {
+    case 'circuithoodie':
+      details = `<path d="M116 185q-33 7-35 22 17 26 59 26t59-26q-2-15-35-22v15q-6 15-24 15t-24-15Z" fill="${tint}" stroke="#141a24" stroke-opacity=".7" stroke-width="2"/><path d="M90 204q18 23 50 23t50-23" fill="none" stroke="#94a3b8" stroke-opacity=".55" stroke-width="1.6"/>
+        ${both('<path d="M113 225v33" stroke="#cbd5e1" stroke-width="2.5" stroke-linecap="round"/><path d="M83 253h13l10-11h13m-43 26h25l9-9h16m-28 15h18l7-7h12" fill="none" stroke="#6ee7b7" stroke-width="1.8" stroke-linecap="round"/><circle cx="83" cy="253" r="2.5" fill="#a7f3d0"/><circle cx="76" cy="268" r="2" fill="#a7f3d0"/>')}<rect x="134" y="243" width="12" height="13" rx="2" fill="#064e3b" stroke="#a7f3d0" stroke-width="1.5"/><path d="M137 249h6m-3-3v6" stroke="#6ee7b7"/>`;
+      break;
+    case 'trenchcoat':
+      details = `<path d="M113 195q27 13 54 0l-27 56Z" fill="#252a35"/>${lapel(tint)}<path d="M55 247h170v9H55Z" fill="#161b25" opacity=".33"/><path d="M145 245h17v13h-17Z" fill="none" stroke="#ddc5a1" stroke-width="2.5"/>${[235, 265, 275].map((y) => button(126, y) + button(156, y)).join('')}<path d="m61 238 22-18m114 0 22 18" stroke="#111827" stroke-opacity=".44" stroke-width="3"/>`;
+      break;
+    case 'bomber':
+      details = `<path d="M115 194q25 13 50 0l-4 21q-21 8-42 0Z" fill="#182238"/>${collar('#223042')}${zip(215)}${both('<path d="m96 246 20 6-2 4-20-6Z" fill="#0f172a" opacity=".55"/><path d="m96 246 20 6" stroke="#a5b4c8" stroke-opacity=".75" stroke-width="1.4"/>')}<path d="m183 226 19 2-5 8-5 2-5-3Z" fill="#c98542" stroke="#f5cb91" stroke-width="1.2"/><path d="M42 275h196" stroke="#111827" stroke-opacity=".48" stroke-width="5"/>`;
+      break;
+    case 'fieldlabcoat':
+      details = `<path d="M113 195q27 13 54 0l-13 85h-28Z" fill="${tint}"/>${lapel('#f3f6fa', 2)}<path d="M149 259v21" stroke="#8697ad" stroke-width="2"/>${pocket(180, 236, 24)}<path d="M189 244v-13m6 13v-11" stroke="${tint}" stroke-width="2.5" stroke-linecap="round"/>${button(150, 265, '#f8fafc')}${button(150, 275, '#f8fafc')}`;
+      break;
+    case 'tracksuit':
+      details = `${both('<path d="M109 201q-42 6-61 43m64-38q-42 8-62 45" fill="none" stroke="#f1f5f9" stroke-width="2.5" opacity=".83"/><path d="m82 249 23 7" stroke="#0f172a" stroke-width="3" opacity=".6"/>')}${collar(tint)}${zip(205)}<path d="m177 224 7-5-2 5h6l-9 6 2-6Z" fill="#eff6ff"/>`;
+      break;
+    case 'kimono':
+      details = `<path d="M114 193q26 12 52 0l-26 57Z" fill="#191d33"/><path d="M119 193q25 41 74 87h-17q-36-25-67-82Z" fill="#b58a54"/><path d="M162 192l11 6q-25 46-71 82H84q52-42 78-88Z" fill="#ebbe87"/><path d="M168 198q-30 47-79 82" fill="none" stroke="#815435" stroke-width="1.4"/><path d="M50 271q90-9 180 0l4 9H46Z" fill="#272338"/><path d="M50 271q90-9 180 0" fill="none" stroke="#dfb580" stroke-width="1.5"/>`;
+      break;
+    case 'armoredvest':
+      details = `<path d="M105 201 83 225l-4 55h122l-4-55-22-24-17 25h-36Z" fill="#0e1520" stroke="#47576c" stroke-width="2"/><path d="M101 231h78l12 12-4 23-19 8h-56l-19-8-4-23Z" fill="${tint}" stroke="#9caabb" stroke-width="2.6"/><path d="M106 236h68l9 9-3 17-15 6h-50l-15-6-3-17Z" fill="none" stroke="#0f172a" stroke-opacity=".7" stroke-width="2"/><path d="M132 251h16m-14 5h12" stroke="#67e8f9" stroke-width="2.3" stroke-linecap="round"/>${both('<path d="m94 220 9-13 14 9-11 13Z" fill="#65788a" stroke="#0f172a" stroke-width="2"/><path d="M55 245l20-8m-23 15 20-8" stroke="#111827" stroke-width="3" opacity=".6"/>')}`;
+      break;
+    case 'ribbedneck':
+      details = `${collar(tint)}<path d="m115 200-2 8m8-6-1 8m7-7v9m7-8v9m7-9v9m7-9v9m7-10 1 9m6-11 2 9" stroke="#0f172a" stroke-opacity=".38" stroke-width="1.8" stroke-linecap="round"/><path d="M107 216q33 12 66 0" fill="none" stroke="#f8fafc" stroke-opacity=".25" stroke-width="1.6"/>`;
+      break;
+    case 'pinstripesuit':
+      details = `<path d="M114 193q26 15 52 0l-11 49h-30Z" fill="#e2e8f0"/><path d="m115 195 24 11-13 13Zm50 0-24 11 13 13Z" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.1"/><path d="M135 208h10l3 5-5 5 5 26-8 8-8-8 5-26-5-5Z" fill="#be516a"/><path d="M137 225l7 3m-8 5 9 4m-10 5 10 4" stroke="#fecdd3" stroke-opacity=".6" stroke-width="1.5"/><path d="m115 224 25 27 25-27-4 56h-42Z" fill="#1e293b"/>${lapel(tint)}<path d="M62 275q3-28 10-45m0 45q3-30 12-50m134 50q-3-28-10-45m0 45q-3-30-12-50" fill="none" stroke="#e2e8f0" stroke-opacity=".28" stroke-width="1.5"/><path d="m181 246 8-7 10 6Z" fill="#fda4af"/><path d="m179 248 21-1" stroke="#0f172a" stroke-width="3"/>${button(140, 269)}`;
+      break;
+    case 'leatherjacket':
+      details = `<path d="M113 195q27 13 54 0l-20 66h-17Z" fill="#22242c"/>${lapel(tint)}<path d="M47 261q4-23 29-40m128 0q25 17 29 40" fill="none" stroke="#d5e0ee" stroke-opacity=".35" stroke-width="2.5"/><path d="m136 238 19 42m25-36 25-7m-111 14-17-6" stroke="#161822" stroke-width="5"/><path d="m136 238 19 42m25-36 25-7m-111 14-17-6" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="1.5 2"/>${button(109, 217, '#d1d5db')}${button(168, 229, '#d1d5db')}${button(141, 246, '#d1d5db')}`;
+      break;
+  }
+  return silhouette + fabricPattern(pattern, silhouette) + SHOULDER_SEAMS + details;
+}
+
+function legacyFabric(clothes: string, tint: string): string {
+  // Only the tinted cloth, not the skin, trim, buttons or shirt graphic.
+  const fill = `fill="${tint}"`;
+  const paths = (clothes.match(/<path [^>]+\/>/g) ?? []).filter((path) => path.includes(fill));
+  return paths.map((path) => path.replace('<path ', '<path transform="translate(8 170)" ')).join('');
+}
+
+function outfitOverlay(outfit: string, tint: string, pattern: string | undefined): string {
   if (outfit === 'tshirt') {
     return `<text x="140" y="262" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-weight="700" font-size="20" fill="#ffffff" opacity="0.92">sudo</text>`;
   }
@@ -193,8 +311,10 @@ function outfitOverlay(outfit: string, tint: string): string {
     return `<path d="M133 206H147L150 216L145 254L140 262L135 254L130 216Z" fill="#b91c1c"/><path d="M133 206H147L145 216H135Z" fill="#7f1d1d"/><path d="M137 228L143 234M136 244L144 250" stroke="#ffffff30" stroke-width="2"/>`;
   }
   if (outfit === 'vest') {
-    const panels = both(`<path d="M68 280C68 252 78 222 106 206C112 214 122 226 136 236V280Z" fill="${tint}"/><path d="M78 236H134M72 256H134" stroke="#00000026" stroke-width="2.5"/>`);
-    return `<defs><clipPath id="vest"><path d="${TORSO}"/></clipPath></defs><g clip-path="url(#vest)">${panels}<path d="M140 238V280" stroke="#00000040" stroke-width="3"/></g>`;
+    const panel = 'M68 280C68 252 78 222 106 206C112 214 122 226 136 236V280Z';
+    const panels = both(`<path d="${panel}" fill="${tint}"/><path d="M78 236H134M72 256H134" stroke="#00000026" stroke-width="2.5"/>`);
+    const print = fabricPattern(pattern, `<path d="${panel}"/><path d="${panel}" transform="${MIRROR}"/>`);
+    return `<defs><clipPath id="vest"><path d="${TORSO}"/></clipPath></defs><g clip-path="url(#vest)">${panels}${print}<path d="M140 238V280" stroke="#00000040" stroke-width="3"/></g>`;
   }
   if (outfit === 'labcoat') {
     return `<rect x="186" y="238" width="22" height="16" rx="3" fill="#ffffff" stroke="#94a3b8" stroke-width="2"/><path d="M192 236V246M198 236V246" stroke="${tint}" stroke-width="3" stroke-linecap="round"/>`;
@@ -236,6 +356,18 @@ function headgearOverlay(head: string): string {
       return `<path d="M88 92C98 62 118 32 146 4C152 30 170 62 192 92C160 100 120 100 88 92Z" fill="#c7ccd4"/><path d="M146 4C152 30 170 62 192 92L170 94C160 66 152 40 146 4Z" fill="#9aa1ab"/><path d="M146 4L124 56L138 52L116 94M146 4L150 50L164 46L158 96" stroke="#ffffffaa" stroke-width="2.5" fill="none" stroke-linejoin="round"/><path d="M104 74L124 82L112 94M170 70L182 86" stroke="#6b7280" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M80 90C110 80 170 80 200 90C204 98 198 102 190 100C160 94 120 94 90 100C82 102 76 98 80 90Z" fill="#aeb4bd"/><path d="M86 92C112 86 168 86 194 92" stroke="#ffffff88" stroke-width="2" fill="none" stroke-linecap="round"/>`;
     case 'hackermask':
       return `<path d="M82 122C104 136 176 136 198 122L200 144C198 170 176 192 140 196C104 192 82 170 80 144Z" fill="#111827" stroke="#000" stroke-opacity="0.4" stroke-width="2"/><path d="M82 122C104 136 176 136 198 122" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round"/><path d="M80 126L60 116M200 126L220 116" stroke="#111827" stroke-width="5" stroke-linecap="round"/><text x="140" y="172" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-weight="700" font-size="22" fill="#22c55e">&gt;_</text><path d="M96 150H112M168 150H184M104 160H116M164 160H176" stroke="#22c55e55" stroke-width="2" stroke-linecap="round"/>`;
+    case 'beret':
+      return `<path d="M73 80Q68 48 110 29q44-22 87 5 31 18 21 41l-16 12H82Z" fill="#9f263c" stroke="#50172b" stroke-width="2.5"/><path d="M76 78q41-22 126-8l8 13q-66-9-132 9Z" fill="#5e1930"/><path d="M90 52q24-23 62-24" fill="none" stroke="#f295a3" stroke-width="2.6" stroke-opacity=".55" stroke-linecap="round"/><path d="m155 24 6-9" stroke="#671c33" stroke-width="4.5" stroke-linecap="round"/><path d="m185 54 7-5 7 5-7 9Z" fill="#fcdcb1"/>`;
+    case 'buckethat':
+      return `<path d="M89 70l9-38q4-11 42-11t42 11l9 38Z" fill="#a99c77" stroke="#575343" stroke-width="2.4"/><path d="M82 65q58-13 116 0l22 24q-6 7-28 9-52-15-104 0-22-2-28-9Z" fill="#c0af86" stroke="#575343" stroke-width="2.4"/><path d="M67 87q73-23 146 0m-139 3q66-18 132 0M101 42q35-9 78 0" fill="none" stroke="#575343" stroke-opacity=".55" stroke-width="1.5"/><rect x="126" y="46" width="28" height="12" rx="3" fill="#41483e"/><path d="m133 50 4 2-4 2m9 0h6" fill="none" stroke="#d7f0bc" stroke-width="1.5"/>`;
+    case 'gogglecap':
+      return `<path d="M77 88q0-67 63-67t63 67l-21 7-14-12h-56L98 95Z" fill="#594538" stroke="#2b2427" stroke-width="3"/><path d="M105 34q-11 21-11 48m46-59v54m35-43q11 21 11 48" fill="none" stroke="#e1bc93" stroke-opacity=".55" stroke-width="1.7" stroke-dasharray="3 3"/><path d="M78 70q62-20 124 0M127 68h26" fill="none" stroke="#201c23" stroke-width="8"/>${both('<path d="M93 60q13-7 31-4 9 2 9 12 0 13-12 17l-15 2q-15 0-16-13-1-8 3-14Z" fill="#d5a362" stroke="#2b2427" stroke-width="3"/><path d="M98 65q12-6 24-4 6 1 5 9-1 7-8 9l-12 2q-10 0-10-10Z" fill="#24485b"/><path d="m105 74 9-10m-3 13 10-11" stroke="#a5f3fc" stroke-opacity=".65" stroke-width="1.5"/>')}`;
+    case 'cathedral':
+      return `<path d="M83 69q57-29 114 0l-7 9q-50-23-100 0Z" fill="#252332" stroke="#ac8bc2" stroke-width="1.6"/>${both('<path d="M89 66 86 43l18 17 10-4 1-28 14 25" fill="#3a2f4d" stroke="#cf9fd8" stroke-width="2" stroke-linejoin="round"/>')}<path d="m128 59 12-29 12 29-12 13Z" fill="#534363" stroke="#e9b9f4" stroke-width="2"/><path d="m135 57 5-12 5 12-5 7Z" fill="#f4a8f4"/>`;
+    case 'astralhorns':
+      return both('<path d="M96 72Q68 65 68 39q0-15 10-27 4 23 14 29l15 5q13 6 10 17-2 12-21 9Z" fill="#48305f" stroke="#1c1830" stroke-width="3"/><path d="M79 26q3 27 18 29 13 5 11 11M73 43l9-2m-5 14 10-4m-2 12 10-7" fill="none" stroke="#d6a5ff" stroke-opacity=".75" stroke-width="2.2" stroke-linecap="round"/><path d="m93 61 5-6 6 3-2 7-6 2Z" fill="#79f5e1"/>');
+    case 'satellite':
+      return `<path d="M105 44q30-13 62 0l-3 10q-28-10-55 0Z" fill="#364663" stroke="#86a1ba" stroke-width="1.6"/><path d="m149 41 6-20m-17 1 15-1" fill="none" stroke="#8ea3bf" stroke-width="4"/><path d="M137 19q8 17 23 15 13-2 17-20Z" fill="#657e9a" stroke="#17253b" stroke-width="2"/><ellipse cx="157" cy="16" rx="20" ry="6" transform="rotate(-8 157 16)" fill="#b7cde0" stroke="#31485e" stroke-width="2"/><path d="m156 17 7-11" stroke="#17253b" stroke-width="2.3" stroke-linecap="round"/><circle cx="164" cy="5" r="3" fill="#69f1d8"/><path d="M167 47h8m-7 4h5" stroke="#69f1d8" stroke-width="1.6" stroke-linecap="round"/>`;
     case 'halo':
       return `<ellipse cx="140" cy="14" rx="54" ry="9" fill="none" stroke="#f5d76e" stroke-width="7" opacity="0.95"/><ellipse cx="140" cy="14" rx="54" ry="9" fill="none" stroke="#fff4c2" stroke-width="2"/>`;
     default:
@@ -326,7 +458,7 @@ const HAIR_MARK = '<g transform="translate(-1)">';
 const REST_MARK = '<g transform="translate(49 72)">';
 
 function bustOverlay(outfit: string): string {
-  const shade = outfit === 'labcoat' ? '#64748b' : '#000000';
+  const shade = outfit === 'labcoat' || outfit === 'fieldlabcoat' ? '#64748b' : '#000000';
   const curve = `<path d="M96 263C99 271 107 275 117 274" stroke="${shade}" stroke-opacity="0.2" stroke-width="2.5" fill="none" stroke-linecap="round"/>`;
   const cleavage = outfit === 'scoop' || outfit === 'vneck'
     ? '<path d="M140 234V241" stroke="#00000026" stroke-width="2" stroke-linecap="round"/>'
@@ -373,6 +505,9 @@ const HAT_BRIM: Record<string, { edge: number; brim: number; mid: number }> = {
   fedora: { edge: 84, brim: 90, mid: 82 },
   wizard: { edge: 86, brim: 94, mid: 86 },
   tinfoil: { edge: 88, brim: 94, mid: 86 },
+  beret: { edge: 78, brim: 85, mid: 79 },
+  buckethat: { edge: 74, brim: 92, mid: 84 },
+  gogglecap: { edge: 81, brim: 89, mid: 77 },
 };
 
 function underHatClip(head: string): string | null {
@@ -384,7 +519,7 @@ function underHatClip(head: string): string | null {
 }
 
 const COVERING_HAIR = new Set(['hijab', 'turban']);
-const BLOCKED_ON_COVERING = new Set(['beanie', 'cap', 'bandana', 'hardhat', 'propeller', 'fedora', 'wizard', 'catears', 'tinfoil', 'winterhat1', 'winterhat2', 'winterhat3', 'winterhat4']);
+const BLOCKED_ON_COVERING = new Set(['beanie', 'cap', 'bandana', 'hardhat', 'propeller', 'fedora', 'wizard', 'catears', 'tinfoil', 'winterhat1', 'winterhat2', 'winterhat3', 'winterhat4', 'beret', 'buckethat', 'gogglecap']);
 
 export function isHeadgearHidden(hair: string, head: string): boolean {
   return COVERING_HAIR.has(hair) && BLOCKED_ON_COVERING.has(head);
@@ -406,6 +541,9 @@ function placedHeadgear(head: string, hair: string): string {
     return at(0, room - 50 * s, s, s, 140, 0, svg);
   }
   if (head === 'catears') return `<g transform="translate(0 ${Math.min(13, Math.max(-14, fit.top - 17))})">${svg}</g>`;
+  if (head === 'cathedral') return at(0, Math.min(20, Math.max(-18, skullTop - 22)), 1, 1, 140, 50, svg);
+  if (head === 'astralhorns') return at(0, Math.min(16, Math.max(-8, skullTop - 15)), Math.min(1.47, Math.max(1, fit.h70 / 65)), 1, 140, 45, svg);
+  if (head === 'satellite') return at(0, Math.max(0, skullTop - 18), 1, 1, 140, 40, svg);
   if (head === 'halo') return `<g transform="translate(0 ${Math.min(14, Math.max(-6, skullTop - 20))})">${svg}</g>`;
 
   const shape = HAT_SHAPE[head];
@@ -438,7 +576,7 @@ export function namespaceAvatarIds(svg: string, prefix: string): string {
     .replace(/(\s(?:xlink:)?href="#)([^"]+)"/g, `$1${prefix}-$2"`);
 }
 
-export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; beard: string; outfit: string; eye?: string }): string {
+export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; beard: string; outfit: string; eye?: EyeTint }): string {
   const type = ARCHETYPES[e.base] ?? ARCHETYPES.generic;
   const fem = e.body === 'f';
   const winter = COVERING_HAIR.has(e.hair) ? undefined : WINTER_TOPS[e.head];
@@ -481,13 +619,18 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
   const h = raw.indexOf(HAIR_MARK, b);
   const r = raw.indexOf(REST_MARK, h);
   const end = raw.lastIndexOf('</g></g>');
-  const torso = wrap(raw.slice(c, m)) + (fem ? bustOverlay(e.outfit) : '');
-  const eyes = part('blink', wrap(raw.slice(eStart, b)) + eyeColorOverlay(e.eyeShape ?? 'default', colors.eye));
+  const clothes = raw.slice(c, m);
+  const tailored = NEW_OUTFITS.has(e.outfit);
+  const torso = (tailored ? tailoredOutfit(e.outfit, colors.outfit, e.pattern)
+    : wrap(clothes) + (e.pattern && e.pattern !== 'none' && e.outfit !== 'vest' ? fabricPattern(e.pattern, legacyFabric(clothes, outfitColor)) : ''))
+    + (fem ? bustOverlay(e.outfit) : '');
+  const eyes = part('blink', wrap(coloredEyes(raw.slice(eStart, b), e.eyeShape ?? 'default', colors.eye)));
   const face = part('mouth', wrap(raw.slice(m, n)))
     + wrap(raw.slice(n, eStart))
     + part('eyes', eyes)
     + part('brows', wrap(raw.slice(b, h)))
     + ageOverlay(Number(e.age ?? 0))
+    + faceMarkOverlay(e.faceMark, colors.skin)
     + makeupOverlay(e.makeup ?? 'none', fem)
     + earringsOverlay(e.earrings ?? 'none');
 
@@ -497,7 +640,11 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     ? `<defs><clipPath id="underhat"><path d="${hairClip}"/></clipPath></defs><g clip-path="url(#underhat)">${hairInner}</g>`
     : hairInner;
 
-  const chest = outfitOverlay(e.outfit, colors.outfit) + type.signature + pinOverlay(type) + heldOverlay(e.held, colors.skin);
+  // Keep the archetype pin; its older full-chest signatures would obscure the new tailoring.
+  const accessories = tailored
+    ? `<g transform="translate(23 75) scale(.73)">${pinOverlay(type)}</g>`
+    : type.signature + pinOverlay(type);
+  const chest = outfitOverlay(e.outfit, colors.outfit, e.pattern) + accessories + heldOverlay(e.held, colors.skin);
   const layers = (type.emblem ?? '')
     + part('torso', backpackBehind(e.held))
     // Keep the skin behind the clothes; the two head layers share the same transform.

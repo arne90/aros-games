@@ -16,10 +16,12 @@ interface Props {
   onPick: (playerId: string) => void;
   onInvestigate: (playerId: string) => void;
   onExecute: (playerId: string) => void;
+  onMarkAfk: (playerId: string) => void;
+  busy: boolean;
   pending: string | null;
 }
 
-export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick, onInvestigate, onExecute, pending }: Props) {
+export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick, onInvestigate, onExecute, onMarkAfk, busy, pending }: Props) {
   const reduced = useReducedMotion();
   const t = themeOrDefault(snapshot.theme);
   const g: GameView = snapshot.game!;
@@ -62,8 +64,8 @@ export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick
         );
         const action = actionable(p.id);
         return (
+          <div key={p.id} className="flex min-w-0 flex-col gap-1">
           <button
-            key={p.id}
             onClick={() => {
               if (!action || pending) return;
               if (action === 'nominate') onNominate(p.id);
@@ -72,7 +74,7 @@ export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick
               if (action === 'execute') onExecute(p.id);
             }}
             disabled={!action || !!pending}
-            className={`relative flex items-center gap-2.5 p-2 lg:p-2.5 rounded-2xl border text-left transition-transform ${t.panelBorder} ${
+            className={`relative flex flex-1 items-center gap-2.5 p-2 lg:p-2.5 rounded-2xl border text-left transition-transform ${t.panelBorder} ${
               isDead ? 'bg-black/40' : ''
             } ${
               action
@@ -92,6 +94,9 @@ export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick
               </div>
               <CharacterTitle title={p.equipped?.title} />
               <div className="flex items-center gap-1.5 flex-wrap">
+                {p.afk && g.phase !== 'game_over' && <span className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 text-[10px] font-bold text-amber-200">
+                  <Bot className="h-3 w-3" aria-hidden="true" /> AFK
+                </span>}
                 {g.presidentId === p.id && (
                   <motion.span layoutId={reduced ? undefined : 'zd-lead'} transition={{ layout: { duration: 0.3 } }} className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-amber-300">
                     <Crown className="w-3 h-3" /> Lead
@@ -128,6 +133,13 @@ export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick
             {isDead && <Skull className="w-4 h-4 text-red-400/60" />}
             {isDead && <RevokeStamp name={p.name} animated={revoked.includes(p.id)} />}
           </button>
+          {g.markAfkIds?.includes(p.id) && (
+            <button type="button" disabled={busy} onClick={() => onMarkAfk(p.id)}
+              aria-label={`Mark ${p.name} AFK`} className="rounded-lg border border-amber-500/40 px-2 py-1 text-xs text-amber-200 hover:bg-amber-500/15 disabled:opacity-50">
+              Mark AFK
+            </button>
+          )}
+          </div>
         );
       })}
     </div>
