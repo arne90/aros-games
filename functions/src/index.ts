@@ -1,9 +1,9 @@
 /*
- * Zero Day / Black Hat game server — Firebase Cloud Function.
+ * Zero Day game server — Firebase Cloud Function.
  * All game secrets live here. Clients receive only the information they
  * are allowed to see; the full state never leaves the server.
  */
-import { createHash, randomUUID } from 'crypto';
+import { createHash, randomInt, randomUUID } from 'crypto';
 import { initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { onRequest } from 'firebase-functions/v2/https';
@@ -14,11 +14,19 @@ import {
   MAX_PLAYERS,
   startGame,
   alivePlayers,
+  blacklist,
   vetoUnlocked,
   knownAllies,
 } from './rules';
-import { type ActResult, setNameLookup, dispatch } from './engine';
+import { type ActResult, dispatch } from './engine';
 import { actorsNeeded, runBotStep } from './bots';
+import type { Transaction } from 'firebase-admin/firestore';
+import {
+  type Stats, type Layer, type AchievementId, HAIR_TINTS, OUTFIT_TINTS, SKIN_TONES,
+  OPTION_FIELDS, LAYERS, BTC_PAYOUT, getItem, itemsByLayer, sanitizeEquip, normalizeStats, grantGameRewards,
+  CACHE_TIERS, CACHE_HISTORY_LIMIT, PITY_THRESHOLD, isCacheTier, isCacheItem, craftPriceOf, rollCache,
+  type CacheHistoryEntry, type CacheInventory,
+} from './catalog';
 
 setGlobalOptions({ region: 'europe-west1' });
 initializeApp();
@@ -61,8 +69,6 @@ interface PlayerRow {
   room_id: string;
   token_hash: string;
   name: string;
-  avatar: string;
-  color: string;
   seat: number;
   is_host: boolean;
   alive: boolean;
@@ -84,119 +90,69 @@ interface WalletRow {
   btc: number;
   owned: string[];
   equipped: Record<string, string>;
+  stats: Stats;
+  achievements: AchievementId[];
+  caches: CacheInventory;
+  bytes: number;
+  pity: number;
+  history: CacheHistoryEntry[];
 }
 
-const AVATARS = ['terminal', 'ghost', 'robot', 'spy', 'ninja', 'wig', 'skull', 'alien'];
-const COLORS = ['emerald', 'cyan', 'amber', 'rose', 'violet', 'lime', 'sky', 'orange'];
-
-const SHOP: Record<string, string[]> = {
-  base: ['generic', 'frontend', 'backend', 'sysadmin', 'devops', 'sre', 'game', 'qa', 'data', 'crypto', 'legacy', 'indie', 'hipster', 'ai', 'tenx', 'basement'],
-  hair: ['none', 'short', 'buzz', 'sidepart', 'widow', 'receding', 'professor', 'round', 'wavy', 'curly', 'shaggy', 'mullet', 'frizzle',
-    'bob', 'blunt', 'shoulder', 'long', 'sleek', 'strand', 'waves', 'curls', 'afro', 'afroband', 'bun', 'locs', 'dread', 'flowers',
-    'hijab', 'turban', 'mohawk'],
-  head: ['none', 'beanie', 'cap', 'bandana', 'vr', 'headphones', 'crown', 'halo', 'catears', 'hardhat', 'propeller', 'fedora', 'wizard'],
-  eyes: ['none', 'glasses', 'shades', 'visor', 'eyepatch', 'roundspecs', 'wayfarers', 'retro', 'monocle', 'pixel'],
-  outfit: ['hoodie', 'scoop', 'vneck', 'overall', 'blazer', 'tshirt', 'flannel', 'labcoat', 'skulltee', 'turtleneck', 'vest', 'suit'],
-  held: ['none', 'coffee', 'phone', 'energy', 'rubberduck', 'wrench', 'laptop', 'usb', 'pizza', 'floppy', 'boba', 'keyboard'],
-};
-const SHOP_PRICES: Record<string, number> = {
-  generic: 0, frontend: 0, backend: 40, sysadmin: 0, devops: 80, sre: 80, game: 120,
-  qa: 40, data: 60, crypto: 150, legacy: 100, indie: 60, hipster: 0, ai: 100, tenx: 200, basement: 0,
-  none: 0, short: 0,
-  buzz: 0, sidepart: 0, widow: 0, receding: 0, professor: 15, round: 0, wavy: 0, curly: 0, shaggy: 0, mullet: 20, frizzle: 10,
-  bob: 0, blunt: 0, shoulder: 0, long: 0, sleek: 0, strand: 0, waves: 0, curls: 0, afro: 0, afroband: 10, bun: 0, locs: 0,
-  dread: 20, flowers: 25, hijab: 0, turban: 0, mohawk: 25,
-  beanie: 15, cap: 15, bandana: 20, vr: 60, headphones: 30, crown: 150, halo: 150,
-  catears: 0, hardhat: 25, propeller: 40, fedora: 35, wizard: 90,
-  glasses: 10, shades: 25, visor: 50, eyepatch: 35, roundspecs: 0, wayfarers: 20, retro: 30, monocle: 45, pixel: 80,
-  hoodie: 0, scoop: 0, vneck: 0, overall: 15, blazer: 30, tshirt: 20, flannel: 20, labcoat: 60,
-  skulltee: 0, turtleneck: 40, vest: 50, suit: 70,
-  coffee: 10, phone: 15, energy: 25, rubberduck: 50, wrench: 40, laptop: 75,
-  usb: 0, pizza: 15, floppy: 20, boba: 25, keyboard: 90,
-};
-const PAYOUT_WIN = 100;
-const PAYOUT_LOSS = 25;
-const PRACTICE_WIN = 10;
-const PRACTICE_LOSS = 5;
 const BOT_NAMES = ['Ada', 'Grace', 'Linus', 'Margaret', 'Dennis', 'Ken', 'Barbara', 'Alan', 'Hedy', 'Guido', 'Radia', 'Bjarne', 'Katherine', 'Woz'];
-const FREE_ITEMS = new Set(Object.entries(SHOP_PRICES).filter(([, p]) => p === 0).map(([id]) => id));
-const HAIR_TINTS = ['black', 'brown', 'blond', 'red', 'gray', 'blue', 'green', 'pink'];
-const OUTFIT_TINTS = ['slate', 'emerald', 'navy', 'maroon', 'teal', 'charcoal', 'sand'];
-const FACE_FIELDS: Record<string, string[]> = {
-  beard: ['none', 'stubble', 'full', 'majestic', 'fancy', 'walrus'],
-  beardTint: HAIR_TINTS,
-  eyeShape: ['default', 'happy', 'squint', 'side', 'wink', 'surprised', 'closed', 'eyeRoll', 'hearts', 'winkWacky'],
-  brows: ['defaultNatural', 'raisedExcitedNatural', 'flatNatural', 'upDownNatural', 'sadConcernedNatural', 'frownNatural', 'angryNatural'],
-  mouth: ['smile', 'default', 'twinkle', 'serious', 'tongue', 'grimace', 'concerned', 'disbelief', 'eating'],
-  makeup: ['none', 'lashes', 'blush', 'glam'],
-  earrings: ['none', 'studs', 'hoops', 'pearls'],
-  age: ['0', '1', '2', '3', '4'],
-  body: ['m', 'f'],
-};
-
-function sanitizeEquip(raw: unknown, owned: Set<string>): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!raw || typeof raw !== 'object') return out;
-  for (const layer of Object.keys(SHOP)) {
-    const val = String((raw as Record<string, unknown>)[layer] ?? 'none');
-    if (SHOP[layer].includes(val) && (owned.has(val) || FREE_ITEMS.has(val))) {
-      out[layer] = val;
-    } else {
-      out[layer] = layer === 'base' ? 'generic' : layer === 'outfit' ? 'hoodie' : layer === 'skin' ? 'tone2' : 'none';
-    }
-  }
-  if (typeof (raw as Record<string, unknown>).skin === 'string' && /^tone[1-6]$/.test((raw as Record<string, unknown>).skin as string)) {
-    out.skin = (raw as Record<string, unknown>).skin as string;
-  }
-  const hairTint = (raw as Record<string, unknown>).hairTint;
-  if (typeof hairTint === 'string' && HAIR_TINTS.includes(hairTint)) {
-    out.hairTint = hairTint;
-  }
-  const outfitTint = (raw as Record<string, unknown>).outfitTint;
-  if (typeof outfitTint === 'string' && OUTFIT_TINTS.includes(outfitTint)) {
-    out.outfitTint = outfitTint;
-  }
-  for (const [field, allowed] of Object.entries(FACE_FIELDS)) {
-    const val = (raw as Record<string, unknown>)[field];
-    if (typeof val === 'string' && allowed.includes(val)) out[field] = val;
-  }
-  return out;
-}
+const STARTER_ITEMS = ['generic', 'frontend', 'sysadmin', 'hipster', 'hoodie', 'short', 'none'];
 
 async function getOrCreateWallet(walletId: string): Promise<WalletRow> {
   const ref = db.collection('zd_wallets').doc(walletId);
-  const existing = await ref.get();
-  if (existing.exists) {
-    const data = existing.data()!;
-    return {
-      id: walletId,
-      btc: Number(data.btc ?? 0),
-      owned: Array.isArray(data.owned) ? data.owned as string[] : [],
-      equipped: (data.equipped as Record<string, string>) ?? {},
-    };
-  }
-  const created: WalletRow = {
-    id: walletId,
-    btc: 0,
-    owned: ['generic', 'frontend', 'sysadmin', 'hipster', 'hoodie', 'short', 'none'],
-    equipped: {},
-  };
-  await ref.set({
-    ...created,
-    updated_at: FieldValue.serverTimestamp(),
+  return db.runTransaction(async (tx) => {
+    const existing = await tx.get(ref);
+    if (existing.exists) return readWallet(walletId, existing.data()!);
+    const created = readWallet(walletId, { owned: STARTER_ITEMS });
+    tx.set(ref, { ...created, updated_at: FieldValue.serverTimestamp() });
+    return created;
   });
-  return created;
+}
+
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+
+function normalizeCacheHistory(raw: unknown): CacheHistoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(-CACHE_HISTORY_LIMIT).filter((entry): entry is CacheHistoryEntry => {
+    if (!entry || typeof entry !== 'object' || !isCacheTier(entry.tier)) return false;
+    const item = typeof entry.itemId === 'string' ? getItem(entry.itemId) : undefined;
+    return !!item && isCacheItem(item) && item.rarity === entry.rarity && typeof entry.duplicate === 'boolean'
+      && count(entry.bytes) === entry.bytes && count(entry.newPity) === entry.newPity && count(entry.at) === entry.at;
+  });
+}
+
+function readWallet(id: string, data: FirebaseFirestore.DocumentData): WalletRow {
+  return {
+    id,
+    btc: count(data.btc),
+    owned: Array.isArray(data.owned) ? data.owned as string[] : [],
+    equipped: (data.equipped as Record<string, string>) ?? {},
+    stats: normalizeStats(data.stats),
+    achievements: Array.isArray(data.achievements) ? data.achievements as AchievementId[] : [],
+    caches: {
+      leaked: count(data.caches?.leaked), encrypted: count(data.caches?.encrypted),
+      blackbox: count(data.caches?.blackbox), zeroday: count(data.caches?.zeroday),
+    },
+    bytes: count(data.bytes),
+    pity: Math.min(count(data.pity), PITY_THRESHOLD - 1),
+    history: normalizeCacheHistory(data.history),
+  };
+}
+
+function walletView(wallet: WalletRow) {
+  const { btc, owned, stats, achievements, caches, bytes, pity, history } = wallet;
+  return { btc, owned, equipped: sanitizeEquip(wallet.equipped, new Set(owned)), stats, achievements,
+    caches, bytes, pity, history, cacheTiers: CACHE_TIERS };
 }
 
 function cleanStr(v: unknown, max: number): string {
   if (typeof v !== 'string') return '';
   return v.trim().slice(0, max);
-}
-
-function pickColor(existing: string[]): string {
-  const free = COLORS.filter((c) => !existing.includes(c));
-  if (free.length === 0) return COLORS[Math.floor(Math.random() * COLORS.length)];
-  return free[Math.floor(Math.random() * free.length)];
 }
 
 async function emit(roomId: string, kind: string, payload: Record<string, unknown> = {}) {
@@ -234,8 +190,6 @@ async function listPlayers(roomId: string): Promise<PlayerRow[]> {
       room_id: roomId,
       token_hash: String(d.token_hash ?? ''),
       name: String(d.name ?? ''),
-      avatar: String(d.avatar ?? 'terminal'),
-      color: String(d.color ?? 'emerald'),
       seat: Number(d.seat ?? 0),
       is_host: Boolean(d.is_host),
       alive: d.alive !== false,
@@ -275,7 +229,6 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
     switch (action) {
       case 'create': {
         const name = cleanStr(body.name, 20) || 'Player';
-        const avatar = AVATARS.includes(String(body.avatar)) ? String(body.avatar) : 'terminal';
         let code = makeCode();
         for (let attempt = 0; attempt < 5; attempt++) {
           const existing = await findRoomByCode(code);
@@ -306,8 +259,6 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
           roomId: roomRef.id,
           token_hash: tokenHash,
           name,
-          avatar,
-          color: pickColor([]),
           seat: 0,
           is_host: true,
           alive: true,
@@ -324,10 +275,13 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
       case 'join': {
         const code = cleanStr(body.code, 5).toUpperCase();
         const name = cleanStr(body.name, 20) || 'Player';
-        const avatar = AVATARS.includes(String(body.avatar)) ? String(body.avatar) : 'ghost';
         const room = await findRoomByCode(code);
         if (!room) {
           sendJson(res as unknown as Res, { error: 'Room not found — check the code.' }, 404);
+          return;
+        }
+        if (room.status !== 'lobby') {
+          sendJson(res as unknown as Res, { error: 'That game has already started.' }, 400);
           return;
         }
         const players = await listPlayers(room.id);
@@ -355,8 +309,6 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
           roomId: room.id,
           token_hash: tokenHash,
           name,
-          avatar,
-          color: pickColor(players.map((p) => p.color)),
           seat,
           is_host: false,
           alive: true,
@@ -377,11 +329,7 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
           return;
         }
         const wallet = await getOrCreateWallet(walletId);
-        sendJson(res as unknown as Res, {
-          btc: wallet.btc,
-          owned: wallet.owned,
-          equipped: sanitizeEquip(wallet.equipped, new Set(wallet.owned)),
-        });
+        sendJson(res as unknown as Res, walletView(wallet));
         return;
       }
 
@@ -392,33 +340,79 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
           sendJson(res as unknown as Res, { error: 'Invalid wallet id.' }, 400);
           return;
         }
-        const price = SHOP_PRICES[itemId];
-        if (price === undefined) {
+        const item = getItem(itemId);
+        if (!item) {
           sendJson(res as unknown as Res, { error: 'Unknown item.' }, 400);
           return;
         }
-        const wallet = await getOrCreateWallet(walletId);
-        const owned = new Set(wallet.owned);
-        if (owned.has(itemId) || FREE_ITEMS.has(itemId)) {
-          sendJson(res as unknown as Res, { error: 'You already own this.' }, 400);
+        if (item.unlock) {
+          sendJson(res as unknown as Res, { error: 'That item is earned by an achievement and cannot be bought.' }, 400);
           return;
         }
-        if (wallet.btc < price) {
-          sendJson(res as unknown as Res, { error: 'Not enough BTC.' }, 400);
+        await getOrCreateWallet(walletId);
+        const ref = db.collection('zd_wallets').doc(walletId);
+        const result = await db.runTransaction(async (tx) => {
+          const wallet = readWallet(walletId, (await tx.get(ref)).data()!);
+          if (wallet.owned.includes(itemId) || item.price === 0) return { error: 'You already own this.' };
+          if (wallet.btc < item.price) return { error: 'Not enough BTC.' };
+          wallet.btc -= item.price;
+          wallet.owned.push(itemId);
+          tx.update(ref, { btc: wallet.btc, owned: wallet.owned, updated_at: FieldValue.serverTimestamp() });
+          return walletView(wallet);
+        });
+        sendJson(res as unknown as Res, result, 'error' in result ? 400 : 200);
+        return;
+      }
+
+      case 'buy_cache':
+      case 'open_cache':
+      case 'craft': {
+        const walletId = cleanStr(body.walletId, 64);
+        if (!/^[0-9a-f-]{36}$/i.test(walletId)) {
+          sendJson(res as unknown as Res, { error: 'Invalid wallet id.' }, 400);
           return;
         }
-        const newOwned = [...owned, itemId];
-        const newBtc = wallet.btc - price;
-        await db.collection('zd_wallets').doc(walletId).update({
-          btc: newBtc,
-          owned: newOwned,
-          updated_at: FieldValue.serverTimestamp(),
+        const tier = body.tier;
+        const item = action === 'craft' ? getItem(cleanStr(body.itemId, 40)) : undefined;
+        if (action === 'craft' ? !item || !isCacheItem(item) : !isCacheTier(tier)) {
+          sendJson(res as unknown as Res, { error: action === 'craft' ? 'That item cannot be crafted.' : 'Unknown cache tier.' }, 400);
+          return;
+        }
+        const ref = db.collection('zd_wallets').doc(walletId);
+        const result = await db.runTransaction(async (tx) => {
+          const wallet = readWallet(walletId, (await tx.get(ref)).data() ?? { owned: STARTER_ITEMS });
+          const updated_at = FieldValue.serverTimestamp();
+          if (item) {
+            if (wallet.owned.includes(item.id)) return { error: 'You already own this.' };
+            const price = craftPriceOf(item.rarity);
+            if (wallet.bytes < price) return { error: 'Not enough Bytes.' };
+            wallet.bytes -= price;
+            wallet.owned.push(item.id);
+            tx.update(ref, { bytes: wallet.bytes, owned: wallet.owned, updated_at });
+            return walletView(wallet);
+          }
+          if (!isCacheTier(tier)) return { error: 'Unknown cache tier.' };
+          if (action === 'buy_cache') {
+            const { price } = CACHE_TIERS[tier];
+            if (wallet.btc < price) return { error: 'Not enough BTC.' };
+            wallet.btc -= price;
+            wallet.caches[tier]++;
+            tx.update(ref, { btc: wallet.btc, caches: wallet.caches, updated_at });
+            return walletView(wallet);
+          }
+          if (wallet.caches[tier] < 1) return { error: 'You have no unopened caches of this tier.' };
+          // Firestore may retry; the drop used by the committed attempt is the only one returned.
+          const drop = rollCache(tier, new Set(wallet.owned), wallet.pity, randomInt);
+          wallet.caches[tier]--;
+          if (!drop.duplicate) wallet.owned.push(drop.itemId);
+          wallet.bytes += drop.bytes;
+          wallet.pity = drop.newPity;
+          wallet.history = [...wallet.history, { ...drop, tier, at: Date.now() }].slice(-CACHE_HISTORY_LIMIT);
+          const { caches, owned, bytes, pity, history } = wallet;
+          tx.update(ref, { caches, owned, bytes, pity, history, updated_at });
+          return { drop, wallet: walletView(wallet) };
         });
-        sendJson(res as unknown as Res, {
-          btc: newBtc,
-          owned: newOwned,
-          equipped: sanitizeEquip(wallet.equipped, new Set(newOwned)),
-        });
+        sendJson(res as unknown as Res, result, 'error' in result ? 400 : 200);
         return;
       }
 
@@ -428,26 +422,22 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
           sendJson(res as unknown as Res, { error: 'Invalid wallet id.' }, 400);
           return;
         }
-        const wallet = await getOrCreateWallet(walletId);
-        const owned = new Set(wallet.owned);
-        const equipped = sanitizeEquip(body.equip, owned);
-        for (const [layer, val] of Object.entries(equipped)) {
-          if (layer === 'skin' || layer === 'hairTint' || layer === 'outfitTint' || layer in FACE_FIELDS) continue;
-          const raw = (body.equip as Record<string, string> | undefined)?.[layer];
-          if (raw && raw !== val) {
-            sendJson(res as unknown as Res, { error: `You do not own that ${layer}.` }, 400);
-            return;
+        await getOrCreateWallet(walletId);
+        const ref = db.collection('zd_wallets').doc(walletId);
+        const result = await db.runTransaction(async (tx) => {
+          const wallet = readWallet(walletId, (await tx.get(ref)).data()!);
+          const owned = new Set(wallet.owned);
+          const raw = body.equip as Record<string, unknown> | undefined;
+          const equipped = sanitizeEquip(raw, owned);
+          for (const layer of LAYERS) {
+            if (raw?.[layer] != null && raw[layer] !== equipped[layer]) {
+              return { error: `You do not own that ${layer}.` };
+            }
           }
-          if (raw && !owned.has(raw) && !FREE_ITEMS.has(raw)) {
-            sendJson(res as unknown as Res, { error: 'You do not own that item.' }, 400);
-            return;
-          }
-        }
-        await db.collection('zd_wallets').doc(walletId).update({
-          equipped,
-          updated_at: FieldValue.serverTimestamp(),
+          tx.update(ref, { equipped, updated_at: FieldValue.serverTimestamp() });
+          return walletView({ ...wallet, equipped });
         });
-        sendJson(res as unknown as Res, { btc: wallet.btc, owned: wallet.owned, equipped });
+        sendJson(res as unknown as Res, result, 'error' in result ? 400 : 200);
         return;
       }
 
@@ -470,10 +460,6 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
           sendJson(res as unknown as Res, { error: 'You are not in this room.' }, 403);
           return;
         }
-        await db.collection('zd_players').doc(me.id).update({
-          last_seen: FieldValue.serverTimestamp(),
-        });
-
         const result = await handleAction(action, body, room, players, me);
         sendJson(res as unknown as Res, result.body, result.status);
         return;
@@ -537,21 +523,16 @@ async function handleAction(
       const taken = new Set(players.map((p) => p.name.toLowerCase()));
       const seats = new Set(players.map((p) => p.seat));
       const names = BOT_NAMES.filter((n) => !taken.has(n.toLowerCase())).sort(() => Math.random() - 0.5);
-      const usedColors = players.map((p) => p.color);
       const batch = db.batch();
       for (let i = 0; i < want && i < names.length; i++) {
         let seat = 0;
         while (seats.has(seat)) seat++;
         seats.add(seat);
-        const color = pickColor(usedColors);
-        usedColors.push(color);
         const ref = db.collection('zd_players').doc();
         batch.set(ref, {
           roomId,
           token_hash: hashToken(randomUUID()),
           name: names[i],
-          avatar: 'robot',
-          color,
           seat,
           is_host: false,
           alive: true,
@@ -571,9 +552,8 @@ async function handleAction(
         return { body: await buildSnapshot(room, players, me), status: 200 };
       }
       const botIds = new Set(players.filter((p) => p.is_bot).map((p) => p.id));
-      setNameLookup(nameOf);
-      const saved = await mutateGame(roomId, (state) => {
-        const r = runBotStep(state, (id) => botIds.has(id));
+      const saved = await mutateGame(roomId, players, (state) => {
+        const r = runBotStep(state, (id) => botIds.has(id), nameOf);
         if (r.error) return r;
         return r.acted ? {} : { error: NOOP };
       });
@@ -604,21 +584,24 @@ async function handleAction(
       }
       const ids = players.map((p) => p.id);
       const state = startGame(ids);
-      await db.collection('zd_games').doc(roomId).set({
-        roomId,
-        state,
-        updated_at: FieldValue.serverTimestamp(),
+      const roomRef = db.collection('zd_rooms').doc(roomId);
+      const gameRef = db.collection('zd_games').doc(roomId);
+      const started = await db.runTransaction(async (tx) => {
+        if ((await tx.get(roomRef)).data()?.status !== 'lobby') return false;
+        tx.set(gameRef, { roomId, state, updated_at: FieldValue.serverTimestamp() });
+        tx.update(roomRef, { status: 'playing' });
+        return true;
       });
-      await db.collection('zd_rooms').doc(roomId).update({ status: 'playing' });
+      if (!started) return { body: { error: 'The game already started.' }, status: 400 };
       await emit(roomId, 'start');
       return { body: { ok: true }, status: 200 };
     }
 
     case 'abort': {
       if (!me.is_host) return { body: { error: 'Only the host can end the game.' }, status: 400 };
-      await db.collection('zd_games').doc(roomId).delete().catch(() => undefined);
-      await db.collection('zd_rooms').doc(roomId).update({ status: 'lobby' });
       const batch = db.batch();
+      batch.update(db.collection('zd_rooms').doc(roomId), { status: 'lobby' });
+      batch.delete(db.collection('zd_games').doc(roomId));
       for (const p of players) {
         batch.update(db.collection('zd_players').doc(p.id), { alive: true });
       }
@@ -637,15 +620,8 @@ async function handleAction(
       return { body: { ok: true }, status: 200 };
     }
 
-    case 'nudge': {
-      const targetId = String(body.playerId ?? '');
-      await emit(roomId, 'nudge', { from: me.name, fromId: me.id, to: targetId });
-      return { body: { ok: true }, status: 200 };
-    }
-
     case 'act': {
       if (room.status !== 'playing') return { body: { error: 'No game in progress.' }, status: 400 };
-      setNameLookup(nameOf);
       const move = {
         move: String(body.move ?? ''),
         playerId: typeof body.playerId === 'string' ? body.playerId : undefined,
@@ -653,7 +629,7 @@ async function handleAction(
         approve: Boolean(body.approve),
         accept: Boolean(body.accept),
       };
-      const saved = await mutateGame(roomId, (state) => dispatch(state, me.id, move));
+      const saved = await mutateGame(roomId, players, (state) => dispatch(state, me.id, move, nameOf));
       if (saved.error) return { body: { error: saved.error }, status: saved.status ?? 400 };
       return { body: await afterMove(room, players, me, saved.state!), status: 200 };
     }
@@ -667,6 +643,7 @@ const NOOP = '__noop__';
 
 async function mutateGame(
   roomId: string,
+  players: PlayerRow[],
   fn: (state: State) => ActResult,
 ): Promise<{ error?: string; status?: number; state?: State }> {
   try {
@@ -676,13 +653,19 @@ async function mutateGame(
       if (!snap.exists) {
         return { error: 'No game in progress.' } as { error: string; state?: State };
       }
+      const roomRef = db.collection('zd_rooms').doc(roomId);
+      if ((await tx.get(roomRef)).data()?.status !== 'playing') return { error: 'No game in progress.' };
+      if ((snap.data()!.state as State).phase === 'game_over') return { error: 'The game is already over.' };
       const state = snap.data()!.state as State;
       const result = fn(state);
       if (result.error) {
         return { error: result.error } as { error: string; state?: State };
       }
+      const rewards = state.phase === 'game_over' ? await payOut(tx, players, state) : undefined;
+      if (rewards) tx.update(roomRef, { status: 'finished' });
       tx.update(ref, {
         state,
+        ...(rewards ? { rewards } : {}),
         updated_at: FieldValue.serverTimestamp(),
       });
       return { state } as { error?: string; state: State };
@@ -705,60 +688,83 @@ async function afterMove(
 ): Promise<Record<string, unknown>> {
   const roomId = room.id;
   const finished = state.phase === 'game_over';
-  await db.collection('zd_rooms').doc(roomId).update({
-    status: finished ? 'finished' : 'playing',
-  });
   await emit(
     roomId,
     finished ? 'game_over' : 'tick',
     finished && state.winner ? { winner: state.winner } : {},
   );
-  if (finished) await payOut(players, state);
-  return buildSnapshot({ ...room, status: finished ? 'finished' : 'playing' }, players, me);
+  const currentRoom = await findRoomByCode(room.code);
+  return buildSnapshot(currentRoom ?? { ...room, status: 'lobby' }, players, me);
 }
 
-async function payOut(players: PlayerRow[], state: State) {
-  const practice = players.some((p) => p.is_bot);
-  for (const p of players) {
-    if (!p.wallet_id || p.is_bot) continue;
-    const won = (state.winner === 'white') === (state.roles[p.id] === 'white');
-    const amount = practice ? (won ? PRACTICE_WIN : PRACTICE_LOSS) : won ? PAYOUT_WIN : PAYOUT_LOSS;
-    const ref = db.collection('zd_wallets').doc(p.wallet_id);
-    await db.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
-      if (!snap.exists) return;
-      const btc = Number(snap.data()!.btc ?? 0);
-      tx.update(ref, {
-        btc: btc + amount,
-        updated_at: FieldValue.serverTimestamp(),
-      });
-    });
+interface GameReward {
+  newUnlocks: string[];
+  newCaches: number;
+}
+
+/** Write wallet progress and credits in the same transaction as the terminal move. */
+async function payOut(tx: Transaction, players: PlayerRow[], state: State): Promise<Record<string, GameReward>> {
+  const participants = players.filter((p) => state.order.includes(p.id));
+  const practice = participants.some((p) => p.is_bot);
+  const payout = practice ? BTC_PAYOUT.practice : BTC_PAYOUT.standard;
+  const eligible = participants.filter((p) => !p.is_bot && p.wallet_id && /^[0-9a-f-]{36}$/i.test(p.wallet_id));
+  const walletIds = [...new Set(eligible.map((p) => p.wallet_id!))];
+  const refs = walletIds.map((id) => db.collection('zd_wallets').doc(id));
+  const wallets = await Promise.all(refs.map((ref) => tx.get(ref)));
+  const patches = new Map<string, number>();
+  for (const hand of state.history ?? []) {
+    if (hand.card !== 'white') continue;
+    for (const id of new Set([hand.leadId, hand.archId])) patches.set(id, (patches.get(id) ?? 0) + 1);
   }
+  const rewards: Record<string, GameReward> = {};
+  for (const snap of wallets) {
+    const data = snap.data();
+    if (!data) continue;
+    const p = eligible.find((entry) => entry.wallet_id === snap.id);
+    if (!p) continue;
+    // Legacy rooms can contain two seats sharing a wallet. Count the game once.
+    const wallet = readWallet(snap.id, data);
+    const won = (state.winner === 'white') === (state.roles[p.id] === 'white');
+    const { newUnlocks, newCaches, ...progress } = grantGameRewards(wallet, {
+      won,
+      wasRoot: state.roles[p.id] === 'root',
+      revokedRoot: state.winReason === 'root_locked_out' && state.presidentId === p.id,
+      patchesEnacted: patches.get(p.id) ?? 0,
+      practice,
+      players: state.order.length,
+    });
+    rewards[p.id] = { newUnlocks, newCaches };
+    if (newCaches) wallet.caches.encrypted += newCaches;
+    tx.update(snap.ref, { ...progress, caches: wallet.caches, btc: wallet.btc + (won ? payout.win : payout.loss), updated_at: FieldValue.serverTimestamp() });
+  }
+  return rewards;
 }
 
 function randomBotLook(): Record<string, string> {
   const pick = (xs: string[]) => xs[Math.floor(Math.random() * xs.length)];
-  const sometimes = (layer: string, p: number) => (Math.random() < p ? pick(SHOP[layer].filter((v) => v !== 'none')) : 'none');
-  const body = pick(FACE_FIELDS.body);
+  const commons = (layer: Layer) => itemsByLayer(layer)
+    .filter((item) => item.rarity === 'common' && !item.unlock && item.id !== 'none').map((item) => item.id);
+  const sometimes = (layer: Layer, p: number) => (Math.random() < p ? pick(commons(layer)) : 'none');
+  const body = pick(OPTION_FIELDS.body);
   return {
-    base: pick(SHOP.base),
-    hair: pick(SHOP.hair.filter((h) => h !== 'none')),
+    base: pick(commons('base')),
+    hair: pick(commons('hair')),
     head: sometimes('head', 0.35),
     eyes: sometimes('eyes', 0.5),
-    outfit: pick(SHOP.outfit),
+    outfit: pick(commons('outfit')),
     held: sometimes('held', 0.5),
-    skin: `tone${1 + Math.floor(Math.random() * 6)}`,
+    skin: pick(SKIN_TONES),
     hairTint: pick(HAIR_TINTS),
     outfitTint: pick(OUTFIT_TINTS),
     body,
-    beard: body === 'm' && Math.random() < 0.4 ? pick(FACE_FIELDS.beard) : 'none',
+    beard: body === 'm' && Math.random() < 0.4 ? pick(OPTION_FIELDS.beard) : 'none',
     beardTint: pick(HAIR_TINTS),
     eyeShape: pick(['default', 'happy', 'squint', 'side']),
-    brows: pick(FACE_FIELDS.brows),
+    brows: pick(OPTION_FIELDS.brows),
     mouth: pick(['smile', 'default', 'twinkle', 'serious']),
     makeup: body === 'f' ? pick(['lashes', 'blush', 'none']) : 'none',
-    earrings: Math.random() < 0.25 ? pick(FACE_FIELDS.earrings) : 'none',
-    age: pick(FACE_FIELDS.age),
+    earrings: Math.random() < 0.25 ? pick(OPTION_FIELDS.earrings) : 'none',
+    age: pick(OPTION_FIELDS.age),
   };
 }
 
@@ -773,8 +779,6 @@ async function buildSnapshot(
   const publicPlayers = players.map((p) => ({
     id: p.id,
     name: p.name,
-    avatar: p.avatar,
-    color: p.color,
     seat: p.seat,
     isHost: p.is_host,
     isBot: p.is_bot,
@@ -818,6 +822,12 @@ async function buildSnapshot(
     allies: allies.map((id) => ({ id, name: players.find((p) => p.id === id)?.name ?? id })),
     hasVoted: Boolean(state.votes && me.id in state.votes),
   };
+  if (state.phase === 'game_over') {
+    const rewards = (gameSnap.data()!.rewards ?? {}) as Record<string, GameReward | string[]>;
+    const reward = rewards[me.id];
+    you.newUnlocks = Array.isArray(reward) ? reward : reward?.newUnlocks ?? [];
+    you.newCaches = Array.isArray(reward) ? 0 : reward?.newCaches ?? 0;
+  }
   if (state.phase === 'legislate_president' && state.presidentId === me.id) {
     you.hand = state.hand;
   }
@@ -852,13 +862,16 @@ async function buildSnapshot(
     log: state.log.slice(-12),
     aliveIds: [...alive],
     deadIds: state.dead,
-    termLimited: termLimitedFor(state),
+    termLimited: blacklist(state),
     investigatedIds: state.investigated ?? [],
     lastVotes: state.lastVotes ?? null,
     votedCount: state.votes ? Object.keys(state.votes).length : null,
+    votedIds: state.phase === 'vote' ? Object.keys(state.votes ?? {}) : [],
     botTurn: actorsNeeded(state).some((id) => players.find((p) => p.id === id)?.is_bot),
     practice: players.some((p) => p.is_bot),
     winner: state.winner,
+    winReason: state.winReason ?? null,
+    startedAt: state.startedAt ?? null,
     reveal:
       state.phase === 'game_over'
         ? state.order.map((id) => ({ id, role: state.roles[id] }))
@@ -866,15 +879,4 @@ async function buildSnapshot(
   };
 
   return { ...base, you, game: gameView };
-}
-
-function termLimitedFor(state: State): string[] {
-  const bl: string[] = [];
-  if (alivePlayers(state).length <= 5) {
-    if (state.lastChancellorId) bl.push(state.lastChancellorId);
-  } else {
-    if (state.lastPresidentId) bl.push(state.lastPresidentId);
-    if (state.lastChancellorId) bl.push(state.lastChancellorId);
-  }
-  return bl;
 }

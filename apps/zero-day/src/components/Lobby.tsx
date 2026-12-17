@@ -1,9 +1,11 @@
 import { useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Crown, LogOut, Play, Users, Copy, Check, BookOpen, Bot, Plus } from 'lucide-react';
-import { Snapshot, PublicPlayer, Equip } from '@/lib/types';
+import { Snapshot } from '@/lib/types';
 import { HowToPlay } from './HowToPlay';
 import { themeOrDefault, THEMES } from '@/lib/themes';
-import { BASES, CharacterAvatar, mergeEquip } from '@/lib/characters';
+import { BASES, mergeEquip } from '@/lib/characters';
+import { CharacterCard, CharacterTitle } from './CharacterCard';
 
 interface Props {
   snapshot: Snapshot;
@@ -23,6 +25,7 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
   const t = themeOrDefault(snapshot.theme);
   const isHost = snapshot.you.isHost;
   const count = snapshot.players.length;
+  const reduced = useReducedMotion();
 
   const copyCode = async () => {
     try {
@@ -44,9 +47,10 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
               onClick={copyCode}
               className="flex items-center gap-2 group"
               title="Copy room code"
+              aria-label={`Copy room code ${code}`}
             >
-              <span className={`text-3xl font-mono font-bold tracking-[0.25em] ${t.text} group-hover:${t.accent}`}>
-                {code}
+              <span key={code} aria-hidden="true" className={`text-2xl sm:text-3xl font-mono font-bold tracking-[0.25em] ${t.text} ${t.accentGroupHover}`}>
+                {Array.from(code, (char, i) => <span key={i} className="animate-zd-type" style={{ animationDelay: `${55 * i}ms` }}>{char}</span>)}
               </span>
               {copied ? <Check className="w-5 h-5 text-emerald-400" /> : <Copy className={`w-5 h-5 ${t.textDim} group-hover:text-white`} />}
             </button>
@@ -66,12 +70,17 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          <AnimatePresence initial={false}>
           {snapshot.players.map((p) => (
-            <div
+            <motion.div
               key={p.id}
+              initial={reduced ? { opacity: 0.6 } : { opacity: 0.3, x: -18 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={reduced ? { opacity: 0 } : { opacity: 0, x: 12 }}
+              transition={{ duration: 0.21, ease: 'easeOut' }}
               className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border ${t.panelBorder} bg-black/20`}
             >
-              <CharacterAvatar equip={mergeEquip(p.equipped)} size={40} />
+              <CharacterCard equip={p.equipped} size={40} animate live />
               <div className="flex-1 min-w-0">
                 <div className={`font-semibold truncate flex items-center gap-1.5 ${t.text}`}>
                   <span className="truncate">{p.name}</span>
@@ -81,6 +90,7 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
                     </span>
                   )}
                 </div>
+                <CharacterTitle title={p.equipped?.title} animate />
                 <div className={`text-xs truncate ${t.textDim}`}>
                   {BASES.find((b) => b.id === mergeEquip(p.equipped).base)?.name ?? 'Bootcamper'}
                 </div>
@@ -92,14 +102,17 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
               </div>
               {isHost && !p.isHost && (
                 <button
-                  onClick={() => onKick(p.id)}
+                  onClick={() => {
+                    if (window.confirm(`Remove ${p.name} from the room?`)) onKick(p.id);
+                  }}
                   className={`text-xs ${t.textDim} hover:text-red-400 transition-colors`}
                 >
                   remove
                 </button>
               )}
-            </div>
+            </motion.div>
           ))}
+          </AnimatePresence>
           {Array.from({ length: Math.max(0, 5 - count) }).map((_, i) => (
             isHost ? (
               <button
@@ -154,6 +167,11 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
         )}
 
         <div className="flex gap-3 mt-6">
+          {!isHost && (
+            <div className={`flex-1 flex items-center justify-center text-sm ${t.textDim}`}>
+              Waiting for the host to start…
+            </div>
+          )}
           {isHost && (
             <button
               onClick={onStart}
@@ -199,8 +217,8 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
       )}
 
       {showRules && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50" onClick={() => setShowRules(false)}>
-          <div onClick={(e) => e.stopPropagation()} className="flex items-center justify-center">
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 overflow-y-auto" onClick={() => setShowRules(false)}>
+          <div onClick={(e) => e.stopPropagation()} className="flex items-center justify-center max-h-[90vh] overflow-y-auto">
             <HowToPlay
               theme={snapshot.theme}
               onThemeChange={onThemeChange}

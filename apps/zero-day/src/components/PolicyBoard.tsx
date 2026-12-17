@@ -1,7 +1,8 @@
 import { Snapshot, Side } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
 import { ShieldCheck, Bug, Shield, BugOff, Search, Eye, UserCheck, Ban, Skull } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { votePassed, voteResolved } from '@/lib/gameCues';
 
 const TOTAL_PATCH = 5;
 const TOTAL_EXPLOIT = 6;
@@ -27,6 +28,25 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
   const t = themeOrDefault(snapshot.theme);
   const g = snapshot.game!;
   const n = snapshot.players.length;
+  const previous = useRef(g);
+  const [stamp, setStamp] = useState({ patch: g.patchCount, exploit: g.exploitCount });
+  const [failedPulse, setFailedPulse] = useState<{ from: number; to: number; serial: number } | null>(null);
+  const [danger, setDanger] = useState(false);
+
+  useEffect(() => {
+    const before = previous.current;
+    previous.current = g;
+    if (g.patchCount !== before.patchCount || g.exploitCount !== before.exploitCount) {
+      setStamp({ patch: before.patchCount, exploit: before.exploitCount });
+    }
+    if (g.failCount > before.failCount || (g.failCount === 0 && before.failCount === 2
+      && g.lastVotes && !votePassed(g.lastVotes) && voteResolved(before, g))) {
+      setFailedPulse((pulse) => ({ from: before.failCount, to: g.failCount || 3, serial: (pulse?.serial ?? 0) + 1 }));
+    } else if (g.failCount !== before.failCount && failedPulse) {
+      setFailedPulse(null);
+    }
+    if (before.exploitCount < 3 && g.exploitCount >= 3) setDanger(true);
+  }, [g, failedPulse]);
   const exploitSlots = Array.from({ length: TOTAL_EXPLOIT }, (_, i) => {
     if (i === TOTAL_EXPLOIT - 1) return { icon: <Skull className="w-3.5 h-3.5" />, label: 'Breach' };
     const p = powerFor(i + 1, n);
@@ -37,8 +57,11 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
       <Track
         label={`Security Patches — ${g.patchCount}/${TOTAL_PATCH}`}
         count={g.patchCount}
+        stampFrom={stamp.patch}
+        flash="bg-emerald-200"
         total={TOTAL_PATCH}
         color={t.patchColor}
+        iconColor={t.patchIcon}
         textColor={t.patchText}
         icon={<ShieldCheck className="w-4 h-4" />}
         slots={Array.from({ length: TOTAL_PATCH }, (_, i) => i === TOTAL_PATCH - 1 ? { icon: <ShieldCheck className="w-3.5 h-3.5" />, label: 'Secured' } : null)}
@@ -47,18 +70,21 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
       <Track
         label={`Zero-Day Exploits — ${g.exploitCount}/${TOTAL_EXPLOIT}`}
         count={g.exploitCount}
+        stampFrom={stamp.exploit}
+        flash="bg-red-200"
         total={TOTAL_EXPLOIT}
         color={t.exploitColor}
+        iconColor={t.exploitIcon}
         textColor={t.exploitText}
         icon={<Bug className="w-4 h-4" />}
         slots={exploitSlots}
         marker={3}
       />
       <div className={`mt-3 flex items-center gap-1.5 text-xs ${t.textDim}`}>
-        <VoteTracker fails={g.failCount} dim={t.textDim} accent={t.accent} />
+        <VoteTracker fails={g.failCount} pulse={failedPulse} dim={t.textDim} accentBg={t.accentBg} />
       </div>
       {g.exploitCount >= 3 && (
-        <div className="mt-2 text-xs text-red-300">Danger zone: if the Root is elected Architect now, the Black Hats win.</div>
+        <div className={`mt-2 text-xs text-red-300 ${danger ? 'animate-zd-danger' : ''}`}>Danger zone: if the Root is elected Architect now, the Black Hats win.</div>
       )}
       {g.vetoUnlocked && (
         <div className={`mt-2 text-xs ${t.accent}`}>Veto power is unlocked — Architects can scrap a hand.</div>
@@ -67,14 +93,14 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
   );
 }
 
-function Track({ label, count, total, color, textColor, icon, slots, marker }: {
-  label: string; count: number; total: number; color: string; textColor: string; icon: ReactNode;
+function Track({ label, count, stampFrom, flash, total, color, iconColor, textColor, icon, slots, marker }: {
+  label: string; count: number; stampFrom: number; flash: string; total: number; color: string; iconColor: string; textColor: string; icon: ReactNode;
   slots: ({ icon: ReactNode; label: string } | null)[]; marker?: number;
 }) {
   return (
     <div>
       <div className="flex items-center gap-2 text-sm font-semibold mb-1.5">
-        <span className={color.replace('bg-', 'text-')}>{icon}</span>
+        <span className={iconColor}>{icon}</span>
         <span className={textColor}>{label}</span>
       </div>
       <div className="flex gap-1.5">
@@ -85,12 +111,16 @@ function Track({ label, count, total, color, textColor, icon, slots, marker }: {
             <div
               key={i}
               title={slot?.label}
-              className={`relative h-10 sm:h-12 lg:h-16 flex-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 transition-all duration-500 ${
-                filled ? `${color} border-transparent shadow-lg animate-[slotIn_500ms_ease-out]` : 'border-white/10 bg-black/30'
+              data-policy-slot={filled ? undefined : marker === undefined ? 'white' : 'black'}
+              className={`relative h-10 sm:h-12 lg:h-16 flex-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 ${
+                filled ? `${color} border-transparent shadow-lg ${i >= stampFrom ? 'animate-zd-stamp' : ''}` : 'border-white/10 bg-black/30'
               } ${marker !== undefined && i === marker ? 'ml-1' : ''}`}
             >
               {filled ? (
-                <span className="text-white/90">{icon}</span>
+                <>
+                  {i >= stampFrom && <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[inherit] animate-zd-flash ${flash}`} />}
+                  <span className={`${textColor} opacity-90`}>{icon}</span>
+                </>
               ) : slot ? (
                 <>
                   <span className="text-white/40">{slot.icon}</span>
@@ -105,15 +135,21 @@ function Track({ label, count, total, color, textColor, icon, slots, marker }: {
   );
 }
 
-function VoteTracker({ fails, dim, accent }: { fails: number; dim: string; accent: string }) {
+function VoteTracker({ fails, pulse, dim, accentBg }: {
+  fails: number; pulse: { from: number; to: number; serial: number } | null; dim: string; accentBg: string;
+}) {
   return (
     <>
       <span className={dim}>Failed votes:</span>
       {[0, 1, 2].map((i) => (
         <span
           key={i}
-          className={`inline-block w-3 h-3 rounded-full border ${i < fails ? `${accent.replace('text-', 'bg-')} border-transparent` : 'border-white/20'}`}
-        />
+          className={`relative inline-block w-3 h-3 shrink-0 rounded-full border ${i < fails ? `${accentBg} border-transparent` : 'border-white/20'}`}
+        >
+          {pulse && i >= pulse.from && i < pulse.to && (
+            <span key={pulse.serial} aria-hidden="true" className={`absolute inset-0 rounded-full ${accentBg} animate-zd-fail-pulse`} />
+          )}
+        </span>
       ))}
       <span className={dim}>— 3 enacts the top card.</span>
     </>
@@ -123,24 +159,24 @@ function VoteTracker({ fails, dim, accent }: { fails: number; dim: string; accen
 export function PolicyCard({ side, faceDown, onClick, selected, size = 'md' }: {
   side: Side;
   faceDown?: boolean;
-  onClick?: () => void;
+  onClick?: React.MouseEventHandler<HTMLButtonElement>;
   selected?: boolean;
   size?: 'sm' | 'md' | 'lg';
 }) {
-  const dims = size === 'lg' ? 'w-24 h-36' : size === 'sm' ? 'w-14 h-20' : 'w-[72px] h-28';
+  const dims = size === 'lg' ? 'w-[clamp(4rem,24vw,6rem)] h-32 sm:h-36' : size === 'sm' ? 'w-14 h-20' : 'w-[72px] h-28';
   const isWhite = side === 'white';
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={!onClick}
-      className={`${dims} rounded-lg border-2 flex flex-col items-center justify-center gap-1 transition-all duration-200 shrink-0 ${
+      className={`${dims} rounded-lg border-2 flex flex-col items-center justify-center gap-1 transition-transform duration-200 shrink-0 ${
         faceDown
           ? 'bg-slate-800 border-slate-600'
           : isWhite
             ? 'bg-emerald-600 border-emerald-300'
             : 'bg-red-700 border-red-300'
-      } ${selected ? 'ring-4 ring-white/70 -translate-y-2' : ''} ${onClick ? 'cursor-pointer hover:-translate-y-1 hover:shadow-xl' : 'cursor-default'}`}
+      } ${selected ? 'ring-4 ring-white/70 motion-safe:-translate-y-2' : ''} ${onClick ? 'cursor-pointer motion-safe:hover:-translate-y-1 hover:shadow-xl' : 'cursor-default'}`}
     >
       {faceDown ? (
         <Shield className="w-6 h-6 text-slate-500" />

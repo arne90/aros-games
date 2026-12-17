@@ -1,3 +1,7 @@
+import type { AchievementId, CacheDrop, CacheHistoryEntry, CacheInventory, CACHE_TIERS, Stats } from '@catalog';
+import type { Equip } from './characters';
+export type { Equip };
+
 export type Side = 'white' | 'black';
 export type RoleKind = 'white' | 'black' | 'root';
 export type Phase =
@@ -15,8 +19,6 @@ export type Phase =
 export interface PublicPlayer {
   id: string;
   name: string;
-  avatar: string;
-  color: string;
   seat: number;
   isHost: boolean;
   isBot?: boolean;
@@ -49,6 +51,9 @@ export interface GameView {
   practice?: boolean;
   winner: 'white' | 'black' | null;
   reveal: { id: string; role: RoleKind }[] | null;
+  winReason?: string | null;
+  startedAt?: number | null;
+  votedIds?: string[];
 }
 
 export interface Snapshot {
@@ -69,6 +74,10 @@ export interface Snapshot {
     sawCards?: Side[];
     /** True once this player has cast a vote in the current ballot. */
     hasVoted?: boolean;
+    /** Cosmetics granted to this player by this game's payout. */
+    newUnlocks?: string[];
+    /** Encrypted Caches earned from achievements in this game's payout. */
+    newCaches?: number;
   };
   game?: GameView;
 }
@@ -79,29 +88,21 @@ export interface Session {
   code: string;
 }
 
-export interface Equip {
-  base: string;
-  skin: string;
-  hair: string;
-  head: string;
-  eyes: string;
-  outfit: string;
-  held: string;
-  hairTint?: string;
-  outfitTint?: string;
-  beard?: string;
-  beardTint?: string;
-  eyeShape?: string;
-  brows?: string;
-  mouth?: string;
-  makeup?: string;
-  earrings?: string;
-  age?: string;
-  body?: string;
-}
-
 export interface WalletData {
   btc: number;
   owned: string[];
   equipped: Equip;
+  /** Older API responses and the offline fallback omit achievement data. */
+  stats?: Stats;
+  achievements?: AchievementId[];
+  caches: CacheInventory;
+  bytes: number;
+  pity: number;
+  history: CacheHistoryEntry[];
+  cacheTiers: typeof CACHE_TIERS;
+}
+
+export interface CacheOpenResult {
+  drop: CacheDrop;
+  wallet: WalletData;
 }

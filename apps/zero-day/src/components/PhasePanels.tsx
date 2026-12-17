@@ -1,81 +1,110 @@
-import { Snapshot, GameView, Side, Equip } from '@/lib/types';
+import { Snapshot, GameView, Side } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
-import { CharacterAvatar, mergeEquip } from '@/lib/characters';
-import { ShieldCheck, Bug, Hammer, Crown, Check, X, Skull, ShieldQuestion } from 'lucide-react';
+import { CharacterCard, CharacterTitle } from './CharacterCard';
+import { UnlockToast } from './UnlockToast';
+import { ShieldCheck, Bug, Hammer, Check, X, Skull, ShieldQuestion } from 'lucide-react';
 import { PolicyCard } from './PolicyBoard';
+import { motion, useReducedMotion } from 'motion/react';
+import { waitingOnYou } from '@/lib/gameCues';
+import { BTC_PAYOUT } from '@/lib/cosmetics';
+import { VictoryEffects } from './VictoryEffects';
+import { RevokeStamp, VoteBanner } from './TableCues';
+import type { VoteReveal } from '@/lib/useTableCues';
+import { useCharacterMoods } from '@/lib/useCharacterMoods';
 
-export function GameOver({ snapshot, onPlayAgain, onLeave }: {
+export { HandPanel } from './HandPanel';
+
+export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, error }: {
   snapshot: Snapshot;
+  vote: VoteReveal | null;
+  revoked: string[];
+  busy: boolean;
+  error: string | null;
   onPlayAgain: () => void;
-  onLeave: () => void;
+  onLeave: (decrypt?: boolean) => void;
 }) {
   const t = themeOrDefault(snapshot.theme);
   const g: GameView = snapshot.game!;
   const whiteWon = g.winner === 'white';
+  const payout = g.practice ? BTC_PAYOUT.practice : BTC_PAYOUT.standard;
   const roleOf = (id: string) => g.reveal?.find((r) => r.id === id)?.role;
+  const moods = useCharacterMoods(snapshot);
 
   return (
     <div className="fixed inset-0 z-40 bg-black/90 overflow-y-auto p-4">
-      <div className={`${t.panel} border rounded-3xl p-6 max-w-md mx-auto my-8 text-center`}>
-        {whiteWon ? (
-          <ShieldCheck className="w-14 h-14 text-emerald-400 mx-auto" />
-        ) : (
-          <Bug className="w-14 h-14 text-red-400 mx-auto" />
-        )}
+      <VictoryEffects whiteWon={whiteWon} />
+      <div className={`relative ${t.panel} border rounded-3xl p-6 max-w-md mx-auto my-8 text-center`}>
+        <div className="relative">
+          {whiteWon ? (
+            <ShieldCheck className="w-14 h-14 text-emerald-400 mx-auto" />
+          ) : (
+            <Bug className="w-14 h-14 text-red-400 mx-auto" />
+          )}
+          {vote && <VoteBanner vote={vote} />}
+        </div>
         <h2 className={`text-3xl font-black mt-3 ${whiteWon ? 'text-emerald-400' : 'text-red-400'}`}>
           {whiteWon ? 'White Hats win' : 'Black Hats win'}
         </h2>
         <p className={`mt-2 text-sm ${t.textDim}`}>
-          {whiteWon
-            ? g.exploitCount >= 6 ? 'Impossible — the Mainframe held.' : 'The Mainframe is fully patched. The Root is gone.'
-            : 'The Mainframe is compromised. The crew was never who you thought.'}
+          {winText(g.winReason, whiteWon)}
         </p>
 
+        <UnlockToast itemIds={snapshot.you.newUnlocks} newCaches={snapshot.you.newCaches} onDecrypt={() => onLeave(true)} equip={snapshot.players.find((p) => p.id === snapshot.you.id)?.equipped} />
         <div className={`mt-6 text-left space-y-1.5`}>
           {g.practice && (
             <p className={`text-xs ${t.textDim} text-center mb-2`}>Practice game with bots: smaller BTC payout.</p>
           )}
-          {snapshot.players.map((p) => {
+          {snapshot.players.map((p, index) => {
             const role = roleOf(p.id);
             const isRoot = role === 'root';
             const isBlack = role === 'black' || role === 'root';
             const youWere = p.id === snapshot.you.id;
-            const earned = youWere ? (whiteWon === isBlack ? (g.practice ? 5 : 25) : (g.practice ? 10 : 100)) : null;
+            const earned = youWere ? (whiteWon !== isBlack ? payout.win : payout.loss) : null;
             return (
               <div
                 key={p.id}
-                className={`flex items-center gap-2 px-3 py-2 rounded-lg border ${t.panelBorder} ${
+                style={{ animationDelay: `${90 + index * 65}ms` }}
+                className={`relative flex items-center gap-2 px-3 py-2 rounded-lg border animate-zd-result-row ${t.panelBorder} ${
                   isRoot ? 'ring-2 ring-red-500/60' : ''
                 } ${youWere ? 'bg-white/5' : ''}`}
               >
-                <CharacterAvatar equip={mergeEquip((p as typeof p & { equipped?: Equip }).equipped)} size={36} />
+                <CharacterCard equip={p.equipped} size={36} animate live mood={moods[p.id]} />
                 {isBlack ? (
                   <Bug className={`w-4 h-4 ${role === 'root' ? 'text-red-400' : 'text-red-400/70'}`} />
                 ) : (
                   <ShieldCheck className="w-4 h-4 text-emerald-400/80" />
                 )}
-                <span className={`flex-1 text-sm font-semibold ${t.text}`}>
-                  {p.name}{youWere ? ' (you)' : ''}
-                </span>
+                <div className={`min-w-0 flex-1 text-sm font-semibold ${t.text}`}>
+                  <div className="truncate">{p.name}{youWere ? ' (you)' : ''}</div>
+                  <CharacterTitle title={p.equipped?.title} animate />
+                </div>
                 {earned !== null && <span className="text-xs text-amber-400 font-mono">+{earned} BTC</span>}
                 <span className={`text-xs uppercase tracking-wide font-bold ${isBlack ? 'text-red-400' : 'text-emerald-400'}`}>
                   {role === 'root' ? 'ROOT' : role === 'black' ? 'Black Hat' : 'White Hat'}
                 </span>
+                {g.winReason === 'root_locked_out' && isRoot && <RevokeStamp name={p.name} animated={revoked.includes(p.id)} />}
               </div>
             );
           })}
         </div>
 
+        {error && <p role="alert" className="mt-4 text-sm text-red-400">{error}</p>}
         <div className="flex gap-3 mt-6">
+          {snapshot.you.isHost ? (
+            <button
+              onClick={onPlayAgain}
+              disabled={busy}
+              className={`flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-xl px-4 py-3 transition-colors disabled:opacity-40`}
+            >
+              Back to the lobby
+            </button>
+          ) : (
+            <div className={`flex-1 flex items-center justify-center text-sm ${t.textDim}`}>Waiting for the host…</div>
+          )}
           <button
-            onClick={onPlayAgain}
-            className={`flex-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold rounded-xl px-4 py-3 transition-colors`}
-          >
-            Back to the lobby
-          </button>
-          <button
-            onClick={onLeave}
-            className={`px-4 py-3 rounded-xl border ${t.panelBorder} ${t.text} hover:bg-white/5`}
+            onClick={() => onLeave()}
+            disabled={busy}
+            className={`px-4 py-3 rounded-xl border ${t.panelBorder} ${t.text} hover:bg-white/5 disabled:opacity-40`}
           >
             Leave
           </button>
@@ -85,25 +114,38 @@ export function GameOver({ snapshot, onPlayAgain, onLeave }: {
   );
 }
 
+function winText(reason: string | null | undefined, whiteWon: boolean): string {
+  switch (reason) {
+    case 'patches': return 'The Mainframe is fully patched.';
+    case 'root_locked_out': return 'The Root was revoked. The Black Hats are done.';
+    case 'exploits': return 'Six Exploits landed. The Mainframe is compromised.';
+    case 'root_elected': return 'The Root was elected Architect. The Mainframe is compromised.';
+    default:
+      return whiteWon
+        ? 'The Mainframe held.'
+        : 'The Mainframe is compromised. The crew was never who you thought.';
+  }
+}
+
 export function PhaseHint({ snapshot }: { snapshot: Snapshot }) {
   const g = snapshot.game!;
   const text = phaseText(snapshot);
+  const reduced = useReducedMotion();
   if (!text) return null;
-  const you = snapshot.you.alive && (
-    g.phase === 'vote' ||
-    (g.presidentId === snapshot.you.id && g.phase !== 'legislate_chancellor') ||
-    (g.chancellorId === snapshot.you.id && g.phase === 'legislate_chancellor')
-  );
+  const you = waitingOnYou(snapshot);
   return (
-    <div
-      key={g.phase}
+    <motion.div
+      key={`${g.phase}:${you}:${text}`}
+      initial={reduced ? { opacity: 0.6 } : { opacity: 0.45, y: 5 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.21, ease: 'easeOut' }}
       role="status"
-      className={`flex items-center gap-3 rounded-2xl border px-4 py-3 animate-[slotIn_400ms_ease-out] ${
+      className={`flex items-center gap-3 rounded-2xl border px-4 py-3 ${
         you ? 'bg-amber-400/10 border-amber-400/40 text-amber-100' : 'bg-white/[0.03] border-white/10 text-slate-300'
       }`}
     >
       <span className={`relative flex h-2.5 w-2.5 shrink-0`}>
-        {you && <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-70 animate-ping" />}
+        {you && <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-70 motion-safe:animate-ping" />}
         <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${you ? 'bg-amber-400' : 'bg-slate-500'}`} />
       </span>
       <div className="min-w-0">
@@ -112,7 +154,7 @@ export function PhaseHint({ snapshot }: { snapshot: Snapshot }) {
         </div>
         <div className="text-sm sm:text-base font-medium leading-snug">{text}</div>
       </div>
-    </div>
+    </motion.div>
   );
 }
 
@@ -159,50 +201,6 @@ function phaseText(snapshot: Snapshot): string {
     default:
       return '';
   }
-}
-
-export function HandPanel({ snapshot, onDiscard, onEnact, onVeto, busy }: {
-  snapshot: Snapshot;
-  onDiscard: (idx: number) => void;
-  onEnact: (idx: number) => void;
-  onVeto: () => void;
-  busy: boolean;
-}) {
-  const g = snapshot.game!;
-  const hand = snapshot.you.hand ?? [];
-  const t = themeOrDefault(snapshot.theme);
-  const isDiscard = g.phase === 'legislate_president';
-  const isEnact = g.phase === 'legislate_chancellor';
-
-  if (!hand.length) return null;
-
-  return (
-    <div className={`${t.panel} border rounded-2xl p-4`}>
-      <div className={`text-sm font-semibold ${t.text} mb-3 flex items-center gap-2`}>
-        {isDiscard ? <Crown className="w-4 h-4 text-amber-300" /> : <Hammer className="w-4 h-4 text-sky-300" />}
-        {isDiscard ? 'Your hand — pick one to BURY' : 'Your hand — pick one to ENACT'}
-      </div>
-      <div className="flex gap-3 justify-center">
-        {hand.map((side, i) => (
-          <PolicyCard
-            key={`${side}-${i}`}
-            side={side}
-            onClick={busy ? undefined : isDiscard ? () => onDiscard(i) : () => onEnact(i)}
-            size="lg"
-          />
-        ))}
-      </div>
-      {g.vetoUnlocked && isEnact && !g.vetoRequested && (
-        <button
-          onClick={onVeto}
-          disabled={busy}
-          className={`mt-4 w-full border ${t.panelBorder} rounded-xl px-4 py-2.5 text-sm font-semibold ${t.text} hover:bg-white/5 disabled:opacity-40`}
-        >
-          Propose veto — scrap the whole hand
-        </button>
-      )}
-    </div>
-  );
 }
 
 export function VotePanel({ snapshot, onVote, busy }: {

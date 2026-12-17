@@ -20,9 +20,19 @@ interface Float {
 
 export function EmoteBar({ onEmote }: { onEmote: (id: string) => void }) {
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [open]);
   return (
-    <div className="relative">
+    <div className="relative" ref={rootRef}>
       <button
+        type="button"
         onClick={() => setOpen(!open)}
         className="p-2.5 rounded-xl border border-white/10 bg-black/30 text-slate-300 hover:bg-white/10 transition-colors"
         aria-label="Send a reaction"
@@ -30,7 +40,7 @@ export function EmoteBar({ onEmote }: { onEmote: (id: string) => void }) {
         <Smile className="w-5 h-5" />
       </button>
       {open && (
-        <div className="absolute bottom-full right-0 mb-2 grid grid-cols-4 gap-1 bg-slate-900 border border-slate-700 rounded-xl p-2 shadow-2xl">
+        <div className="absolute top-full right-0 mt-2 z-30 grid grid-cols-4 gap-1 bg-slate-900 border border-slate-700 rounded-xl p-2 shadow-2xl">
           {EMOTES.map((e) => (
             <button
               key={e.id}

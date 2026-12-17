@@ -1,22 +1,24 @@
 import { Snapshot } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
 import { PolicyBoard } from './PolicyBoard';
+import { SoundToggle } from './SoundToggle';
+import { useTableCues } from '@/lib/useTableCues';
+import { VoteBanner } from './TableCues';
 import { PlayerCircle } from './PlayerCircle';
 import { GameLog } from './GameLog';
-import { RoleReveal } from './RoleReveal';
+import { RoleReveal, RolePeek } from './RoleReveal';
 import { GameOver, PhaseHint, HandPanel, VotePanel, VetoPanel, PeekResult, InvestigationResult } from './PhasePanels';
 import { EmoteBar, EmoteFloats, useEmoteFloats } from './Emotes';
 import { CharacterAvatar, mergeEquip } from '@/lib/characters';
-import { LogOut, BellRing, Loader2 } from 'lucide-react';
+import { LogOut, BellRing, Loader2, VenetianMask } from 'lucide-react';
 import { useState } from 'react';
 
 interface Props {
   snapshot: Snapshot;
   onMove: (move: string, extra?: Record<string, unknown>) => void;
   onEmote: (id: string) => void;
-  onNudge: (playerId: string) => void;
   onPlayAgain: () => void;
-  onLeave: () => void;
+  onLeave: (decrypt?: boolean) => void;
   busy: boolean;
   pending: string | null;
   error: string | null;
@@ -24,19 +26,26 @@ interface Props {
 }
 
 export function GameTable({
-  snapshot, onMove, onEmote, onNudge, onPlayAgain, onLeave, busy, pending, error, latestEmote,
+  snapshot, onMove, onEmote, onPlayAgain, onLeave, busy, pending, error, latestEmote,
 }: Props) {
   const t = themeOrDefault(snapshot.theme);
   const g = snapshot.game!;
   const floats = useEmoteFloats(latestEmote);
+  const { vote, revoked } = useTableCues(snapshot);
   const [confirmExecute, setConfirmExecute] = useState<string | null>(null);
   const [confirmTargetName, setConfirmTargetName] = useState('');
+  const [peekRole, setPeekRole] = useState(false);
 
   const you = snapshot.you;
   const me = snapshot.players.find((p) => p.id === you.id);
   const isSpectator = !g.aliveIds.includes(you.id) && g.phase !== 'game_over';
   // Prefer explicit hasVoted — votedCount is non-null as soon as the ballot opens (even at 0).
   const myVoteIn = g.phase === 'vote' && Boolean(you.hasVoted);
+
+  const actingLead =
+    g.presidentId === you.id &&
+    g.aliveIds.includes(you.id) &&
+    (g.phase === 'nominate' || g.phase.startsWith('exec_'));
 
   const handleExecute = (playerId: string) => {
     const target = snapshot.players.find((p) => p.id === playerId);
@@ -45,22 +54,47 @@ export function GameTable({
   };
 
   return (
-    <div className={`min-h-screen ${t.bg} p-3 sm:p-4 lg:p-6`}>
+    <div className={`relative isolate min-h-screen ${t.bg} p-3 sm:p-4 lg:p-6`}>
+      <div aria-hidden="true" className={`absolute inset-0 -z-10 pointer-events-none zd-crt ${t.ambience}`} />
       <div className="max-w-7xl mx-auto space-y-3 lg:space-y-4">
         {/* Header */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             {me && <CharacterAvatar equip={mergeEquip(me.equipped)} size={56} className="!w-10 !h-10 lg:!w-14 lg:!h-14" />}
             <div>
               <div className={`text-sm lg:text-base font-bold ${t.text}`}>{snapshot.code}</div>
               <div className={`text-xs ${t.textDim}`}>{isSpectator ? 'You are locked out — watch and wait.' : 'Team status'}</div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <SoundToggle className={`${t.panelBorder} ${t.textDim} !p-2 sm:!p-2.5`} />
+            {you.role !== undefined && (
+              <button
+                type="button"
+                onClick={() => setPeekRole(true)}
+                className={`flex items-center gap-1.5 p-2.5 rounded-xl border ${t.panelBorder} ${t.textDim} hover:bg-white/5 transition-colors text-xs font-semibold`}
+                aria-label="Show my role"
+              >
+                <VenetianMask className="w-5 h-5" />
+                <span>My role</span>
+              </button>
+            )}
             <EmoteBar onEmote={onEmote} />
+            {snapshot.you.isHost && g.phase !== 'game_over' && (
+              <button
+                onClick={() => {
+                  if (window.confirm('End this game for everyone and return to the lobby?')) onPlayAgain();
+                }}
+                disabled={busy}
+                className={`px-3 py-2.5 rounded-xl border ${t.panelBorder} ${t.textDim} text-sm hover:bg-white/5 transition-colors disabled:opacity-40`}
+              >
+                End game
+              </button>
+            )}
             <button
-              onClick={onLeave}
-              className={`p-2.5 rounded-xl border ${t.panelBorder} ${t.textDim} hover:bg-white/5 transition-colors`}
+              onClick={() => onLeave()}
+              disabled={busy}
+              className={`p-2.5 rounded-xl border ${t.panelBorder} ${t.textDim} hover:bg-white/5 transition-colors disabled:opacity-40`}
               aria-label="Leave room"
             >
               <LogOut className="w-5 h-5" />
@@ -72,18 +106,25 @@ export function GameTable({
         <div className="space-y-3 lg:space-y-4 min-w-0">
         <PhaseHint snapshot={snapshot} />
 
-        {error && (
+        {you.wasInvestigated && (
+          <div className="text-sm text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+            The Team Lead just ran a background check on you.
+          </div>
+        )}
+
+        {error && g.phase !== 'game_over' && (
           <div className="text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
             {error}
           </div>
         )}
 
-        <PolicyBoard snapshot={snapshot} />
+        <div className="relative">
+          <PolicyBoard key={g.startedAt} snapshot={snapshot} />
+          {vote && g.phase !== 'game_over' && <VoteBanner vote={vote} />}
+        </div>
 
         {/* Secret knowledge */}
-        {you.hand && you.hand.length > 0 && (
-          <HandPanel snapshot={snapshot} busy={busy} onDiscard={(i) => onMove('discard', { cardIdx: i })} onEnact={(i) => onMove('enact', { cardIdx: i })} onVeto={() => onMove('veto')} />
-        )}
+        <HandPanel snapshot={snapshot} busy={busy} onDiscard={(i) => onMove('discard', { cardIdx: i })} onEnact={(i) => onMove('enact', { cardIdx: i })} onVeto={() => onMove('veto')} />
         {g.phase === 'vote' && !isSpectator && !myVoteIn && (
           <VotePanel snapshot={snapshot} busy={busy} onVote={(approve) => onMove('vote', { approve })} />
         )}
@@ -113,18 +154,20 @@ export function GameTable({
         )}
         </div>
 
-        <aside className="space-y-3 lg:space-y-4 lg:sticky lg:top-6">
-        <PlayerCircle
-          snapshot={snapshot}
-          pending={pending}
-          onNominate={(id) => onMove('nominate', { playerId: id })}
-          onPick={(id) => onMove('pick', { playerId: id })}
-          onInvestigate={(id) => onMove('investigate', { playerId: id })}
-          onExecute={handleExecute}
-          onNudge={onNudge}
-        />
-
-        <GameLog snapshot={snapshot} />
+        <aside className={actingLead ? 'contents lg:block lg:space-y-4 lg:sticky lg:top-6' : 'space-y-3 lg:space-y-4 lg:sticky lg:top-6'}>
+          <div className={actingLead ? 'order-first lg:order-none' : undefined}>
+            <PlayerCircle
+              snapshot={snapshot}
+              voteReveal={vote}
+              revoked={revoked}
+              pending={pending}
+              onNominate={(id) => onMove('nominate', { playerId: id })}
+              onPick={(id) => onMove('pick', { playerId: id })}
+              onInvestigate={(id) => onMove('investigate', { playerId: id })}
+              onExecute={handleExecute}
+            />
+          </div>
+          <GameLog snapshot={snapshot} />
         </aside>
         </div>
 
@@ -136,11 +179,13 @@ export function GameTable({
       </div>
 
       {you.role !== undefined && g.phase !== 'game_over' && (
-        <RoleReveal key={`reveal-${you.role}`} snapshot={snapshot} />
+        <RoleReveal key={`reveal-${snapshot.code}-${g.startedAt ?? ''}-${you.role}`} snapshot={snapshot} />
       )}
 
+      {peekRole && you.role !== undefined && <RolePeek snapshot={snapshot} onClose={() => setPeekRole(false)} />}
+
       {g.phase === 'game_over' && (
-        <GameOver snapshot={snapshot} onPlayAgain={onPlayAgain} onLeave={onLeave} />
+        <GameOver snapshot={snapshot} vote={vote} revoked={revoked} busy={busy} error={error} onPlayAgain={onPlayAgain} onLeave={onLeave} />
       )}
 
       <EmoteFloats floats={floats} />

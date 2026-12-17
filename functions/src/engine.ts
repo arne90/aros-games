@@ -1,5 +1,5 @@
 /*
- * blackhat/engine.ts — server-side action handlers for "Black Hat".
+ * engine.ts — server-side action handlers for "Zero Day".
  * Every mutation is validated here; the client never decides outcomes.
  * Theme: White Hats vs Black Hats. The hidden black-hat leader is "Root".
  * President -> "Team Lead", Chancellor -> "Architect".
@@ -31,19 +31,19 @@ function err(msg: string): ActResult {
   return { error: msg };
 }
 
-let nameOf: NameLookup = (id) => id;
-
-export function setNameLookup(fn: NameLookup) {
-  nameOf = fn;
+function isSeated(state: State, id: string | undefined): id is string {
+  return id !== undefined && state.order.includes(id);
 }
 
 function finishIfWon(state: State) {
   if (state.patchCount >= TOTAL_PATCH) {
     state.phase = 'game_over';
     state.winner = 'white';
+    state.winReason = 'patches';
   } else if (state.exploitCount >= TOTAL_EXPLOIT) {
     state.phase = 'game_over';
     state.winner = 'black';
+    state.winReason = 'exploits';
   }
 }
 
@@ -79,7 +79,6 @@ function endRound(state: State) {
 
 function chaos(state: State) {
   const card = draw(state, 1)[0];
-  state.failCount = 0;
   state.lastPresidentId = null;
   state.lastChancellorId = null;
   state.chancellorId = null;
@@ -88,6 +87,7 @@ function chaos(state: State) {
 }
 
 function enact(state: State, card: Side, fromChaos = false) {
+  state.failCount = 0;
   state.lastInvestigation = null;
   state.sawCards = null;
   if (!fromChaos && state.presidentId && state.chancellorId) {
@@ -116,9 +116,10 @@ function enact(state: State, card: Side, fromChaos = false) {
   endRound(state);
 }
 
-export function nominate(state: State, actorId: string, chancellorId: string): ActResult {
+export function nominate(state: State, actorId: string, chancellorId: string | undefined): ActResult {
   if (state.phase !== 'nominate') return err('Not accepting nominations right now.');
   if (actorId !== state.presidentId) return err('Only the Team Lead nominates.');
+  if (!isSeated(state, chancellorId)) return err('That player is not seated at this table.');
   if (state.dead.includes(chancellorId)) return err('That player has been locked out.');
   if (chancellorId === actorId) return err('You cannot nominate yourself.');
   if (blacklist(state).includes(chancellorId)) {
@@ -135,7 +136,7 @@ export function vote(
   state: State,
   playerId: string,
   approve: boolean,
-  nameOf: (id: string) => string
+  nameOf: NameLookup,
 ): ActResult {
   if (state.phase !== 'vote') return err('No vote in progress.');
   if (state.dead.includes(playerId)) return err('Locked-out players cannot vote.');
@@ -169,12 +170,12 @@ export function vote(
   }
 
   log(state, `The vote passed (${tally}). ${nameOf(state.chancellorId!)} is the new Architect.`);
-  state.failCount = 0;
   state.lastPresidentId = state.presidentId;
   state.lastChancellorId = state.chancellorId;
   if (state.exploitCount >= ROOT_ELECTION_EXPLOITS && state.roles[state.chancellorId!] === 'root') {
     state.phase = 'game_over';
     state.winner = 'black';
+    state.winReason = 'root_elected';
     log(state, `${nameOf(state.chancellorId!)} was the Root — the Black Hats seized the Mainframe.`);
     return {};
   }
@@ -208,9 +209,10 @@ export function chancellorEnact(state: State, actorId: string, cardIdx: number):
   return {};
 }
 
-export function investigate(state: State, actorId: string, targetId: string): ActResult {
+export function investigate(state: State, actorId: string, targetId: string | undefined, nameOf: NameLookup): ActResult {
   if (state.phase !== 'exec_investigate') return err('No background check pending.');
   if (actorId !== state.presidentId) return err('Only the Team Lead investigates.');
+  if (!isSeated(state, targetId)) return err('That player is not seated at this table.');
   if (targetId === actorId) return err('Pick someone else to investigate.');
   if (state.dead.includes(targetId)) return err('That player is already locked out.');
   if (state.investigated?.includes(targetId)) return err('That player has already had a background check.');
@@ -231,9 +233,10 @@ export function peek(state: State, actorId: string): ActResult {
   return {};
 }
 
-export function pickLead(state: State, actorId: string, targetId: string): ActResult {
+export function pickLead(state: State, actorId: string, targetId: string | undefined, nameOf: NameLookup): ActResult {
   if (state.phase !== 'exec_pick') return err('No hand-off pending.');
   if (actorId !== state.presidentId) return err('Only the Team Lead hands off.');
+  if (!isSeated(state, targetId)) return err('That player is not seated at this table.');
   if (state.dead.includes(targetId)) return err('That player is locked out.');
   if (targetId === actorId) return err('Pick someone other than yourself.');
   state.pickedLeadId = targetId;
@@ -242,9 +245,10 @@ export function pickLead(state: State, actorId: string, targetId: string): ActRe
   return {};
 }
 
-export function execute(state: State, actorId: string, targetId: string): ActResult {
+export function execute(state: State, actorId: string, targetId: string | undefined, nameOf: NameLookup): ActResult {
   if (state.phase !== 'exec_execute') return err('No revocation pending.');
   if (actorId !== state.presidentId) return err('Only the Team Lead revokes access.');
+  if (!isSeated(state, targetId)) return err('That player is not seated at this table.');
   if (targetId === actorId) return err('You cannot revoke your own access.');
   if (state.dead.includes(targetId)) return err('Already locked out.');
   state.dead.push(targetId);
@@ -252,6 +256,7 @@ export function execute(state: State, actorId: string, targetId: string): ActRes
   if (wasRoot) {
     state.phase = 'game_over';
     state.winner = 'white';
+    state.winReason = 'root_locked_out';
     log(state, `Access revoked: ${nameOf(targetId)} was the Root!`);
     return {};
   }
@@ -302,18 +307,18 @@ export interface MoveInput {
   accept?: boolean;
 }
 
-export function dispatch(state: State, actorId: string, m: MoveInput): ActResult {
-  const targetId = String(m.playerId ?? '');
+export function dispatch(state: State, actorId: string, m: MoveInput, nameOf: NameLookup): ActResult {
+  const targetId = m.playerId;
   const cardIdx = Number(m.cardIdx ?? -1);
   switch (m.move) {
     case 'nominate': return nominate(state, actorId, targetId);
     case 'vote': return vote(state, actorId, Boolean(m.approve), nameOf);
     case 'discard': return presidentDiscard(state, actorId, cardIdx);
     case 'enact': return chancellorEnact(state, actorId, cardIdx);
-    case 'investigate': return investigate(state, actorId, targetId);
+    case 'investigate': return investigate(state, actorId, targetId, nameOf);
     case 'peek': return peek(state, actorId);
-    case 'pick': return pickLead(state, actorId, targetId);
-    case 'execute': return execute(state, actorId, targetId);
+    case 'pick': return pickLead(state, actorId, targetId, nameOf);
+    case 'execute': return execute(state, actorId, targetId, nameOf);
     case 'veto': return proposeVeto(state, actorId);
     case 'veto_decision': return vetoDecision(state, actorId, Boolean(m.accept));
     default: return { error: 'Unknown move.' };

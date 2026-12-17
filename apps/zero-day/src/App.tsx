@@ -1,17 +1,24 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@aros-games/auth';
 import { isGameApiConfigured } from '@/lib/gameApi';
-import { loadSession, saveSession, clearSession, loadWalletId } from '@/lib/session';
-import { callGame, callGameNoSession, callWallet } from '@/lib/api';
+import { loadSession, saveSession, clearSession, loadWalletId, loadHandle, saveHandle } from '@/lib/session';
+import { callGame, callGameNoSession, callWallet, GameApiError } from '@/lib/api';
 import { Session, Snapshot, WalletData, Equip } from '@/lib/types';
+import { SoundToggle } from '@/components/SoundToggle';
+import { useAudioUnlock, useGameSfx } from '@/lib/sfx';
 import { AccountBar } from '@/components/AccountBar';
 import { ProfileForm } from '@/components/ProfileForm';
 import { HowToPlay } from '@/components/HowToPlay';
 import { GameTable } from '@/components/GameTable';
 import { Lobby } from '@/components/Lobby';
-import { Wardrobe } from '@/components/Wardrobe';
-import { Terminal, BookOpen, Coins, Shirt, Bot } from 'lucide-react';
+import { Terminal, BookOpen, Coins, Shirt, Bot, LockKeyhole } from 'lucide-react';
+import { CACHE_TIERS, type CacheTier } from '@/lib/cosmetics';
 import { mergeEquip } from '@/lib/characters';
+
+import { ChunkErrorBoundary } from '@/components/ChunkErrorBoundary';
+const Wardrobe = lazy(() => import('@/components/Wardrobe'));
+const BlackMarket = lazy(() => import('@/components/BlackMarket'));
+type MarketEntry = 'browse' | 'encrypted';
 
 type Screen = 'home' | 'create' | 'join' | 'room';
 
@@ -21,99 +28,145 @@ interface EmoteEvent {
   at?: number;
 }
 
+function isRoomUnavailable(error: unknown) {
+  return error instanceof GameApiError && (error.status === 403 || error.status === 404);
+}
+
 export default function App() {
   const { user } = useAuth();
-  const [screen, setScreen] = useState<Screen>('home');
   const [session, setSession] = useState<Session | null>(() => loadSession());
+  const [screen, setScreen] = useState<Screen>(session ? 'room' : 'home');
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [joinCode, setJoinCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [connectionError, setConnectionError] = useState<string | null>(null);
   const [showRules, setShowRules] = useState(false);
   const [latestEmote, setLatestEmote] = useState<EmoteEvent | null>(null);
   const [pending, setPending] = useState<string | null>(null);
-  const [profile, setProfile] = useState({ name: '', avatar: 'terminal', color: 'emerald' });
+  const [profile, setProfile] = useState(() => ({ name: loadHandle() }));
   const [wallet, setWallet] = useState<WalletData | null>(null);
+  const [walletError, setWalletError] = useState(false);
   const [showWardrobe, setShowWardrobe] = useState(false);
+  const [market, setMarket] = useState<MarketEntry | null>(null);
+  const [walletRetry, setWalletRetry] = useState(0);
   const [practice, setPractice] = useState(false);
   const [botRetry, setBotRetry] = useState(0);
-  const emoteRef = useRef(0);
-  const lastEmoteAt = useRef(0);
+  const currentSession = useRef(session);
+  const requestSequence = useRef(0);
+  const appliedSequence = useRef(0);
+  const lastEmoteAt = useRef<number | null>(null);
+
+  useAudioUnlock();
+  useGameSfx(snapshot);
 
   const walletId = loadWalletId(user?.uid);
+  const roomError = connectionError ?? error;
 
-  // Prefill the profile name from the shared AROS Games account.
+  // Use the shared account name only when there is no remembered handle.
   useEffect(() => {
     if (!user?.displayName) return;
-    setProfile((prev) => (prev.name ? prev : { ...prev, name: user.displayName || '' }));
+    setProfile((prev) => (prev.name ? prev : { name: user.displayName || '' }));
   }, [user?.displayName]);
 
-  // Load wallet for the signed-in account (or device guest).
+  // Load the wallet on entry and after returning home, when a completed game may have awarded unlocks.
+  const inRoom = screen === 'room';
   useEffect(() => {
+    if (inRoom) return;
     if (!isGameApiConfigured) {
-      setWallet({ btc: 0, owned: [], equipped: mergeEquip(null) });
+      setWallet({ btc: 0, owned: [], equipped: mergeEquip(null),
+        caches: { leaked: 0, encrypted: 0, blackbox: 0, zeroday: 0 }, bytes: 0, pity: 0, history: [], cacheTiers: CACHE_TIERS });
       return;
     }
+    let cancelled = false;
     callWallet(walletId, 'wallet')
-      .then(setWallet)
+      .then((data) => { if (!cancelled) { setWallet(data); setWalletError(false); } })
       .catch(() => {
-        // wallet is optional on the home screen; show zeroed state
-        setWallet({ btc: 0, owned: [], equipped: mergeEquip(null) });
+        // Keep the last good wallet. Never substitute an empty one: equipping from it would overwrite the saved look.
+        if (!cancelled) setWalletError(true);
       });
-  }, [walletId]);
+    return () => { cancelled = true; };
+  }, [walletId, inRoom, walletRetry]);
 
-  const refresh = useCallback(async () => {
-    const s = loadSession();
-    if (!s) return;
-    try {
-      const snap = await callGame(s, 'snapshot');
-      const emote = (snap as Record<string, unknown>).latestEmote as EmoteEvent | undefined;
-      if (emote?.from && typeof emote.at === 'number' && emote.at > lastEmoteAt.current) {
-        lastEmoteAt.current = emote.at;
-        emoteRef.current += 1;
-        setLatestEmote({ from: emote.from, emoji: emote.emoji, at: emote.at });
-      }
-      setSnapshot(snap as unknown as Snapshot);
-      setError(null);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Lost connection to the room.');
+  const applySnapshot = useCallback((s: Session, snap: Snapshot & Record<string, unknown>, sequence: number) => {
+    if (currentSession.current !== s || sequence < appliedSequence.current) return;
+    appliedSequence.current = sequence;
+    const emote = snap.latestEmote as EmoteEvent | undefined;
+    const at = emote?.from && typeof emote.at === 'number' ? emote.at : 0;
+    if (lastEmoteAt.current !== null && emote && at > lastEmoteAt.current) {
+      setLatestEmote(emote);
     }
+    lastEmoteAt.current = Math.max(lastEmoteAt.current ?? 0, at);
+    setSnapshot(snap);
+    setConnectionError(null);
   }, []);
 
-  // Poll snapshots while in a room (replaces Supabase realtime).
+  const refresh = useCallback(async (s: Session) => {
+    const sequence = ++requestSequence.current;
+    try {
+      applySnapshot(s, await callGame(s, 'snapshot'), sequence);
+    } catch (e) {
+      if (currentSession.current !== s || sequence < appliedSequence.current) return;
+      appliedSequence.current = sequence;
+      // A kicked player or deleted room can no longer accept a leave action.
+      // Show the connection fallback so the player can discard the invalid session.
+      if (isRoomUnavailable(e)) setSnapshot(null);
+      setConnectionError(e instanceof Error ? e.message : 'Lost connection to the room.');
+    }
+  }, [applySnapshot]);
+
+  // Poll snapshots while in a room and the tab is visible.
   useEffect(() => {
     if (!session || !isGameApiConfigured) return;
-    let active = true;
     const tick = () => {
-      if (active) void refresh();
+      if (!document.hidden) void refresh(session);
     };
     tick();
     const timer = window.setInterval(tick, 1200);
-    const onFocus = () => tick();
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') onFocus();
-    });
+    window.addEventListener('focus', tick);
+    document.addEventListener('visibilitychange', tick);
     return () => {
-      active = false;
       window.clearInterval(timer);
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('focus', tick);
+      document.removeEventListener('visibilitychange', tick);
     };
-  }, [session?.code, refresh]);
+  }, [session, refresh]);
 
-  async function handleCreate(p: { name: string; avatar: string; color: string; equip: Equip }) {
+  function enterRoom(s: Session, name: string) {
+    saveSession(s);
+    currentSession.current = s;
+    lastEmoteAt.current = null;
+    saveHandle(name);
+    setProfile({ name });
+    setSession(s);
+    setScreen('room');
+  }
+
+  function exitRoom() {
+    clearSession();
+    currentSession.current = null;
+    setSession(null);
+    setSnapshot(null);
+    setLatestEmote(null);
+    setError(null);
+    setConnectionError(null);
+    setScreen('home');
+  }
+
+  async function handleCreate(p: { name: string; equip: Equip }) {
     setBusy(true);
     setError(null);
     try {
       const res = await callGameNoSession('create', { ...p, walletId });
       const s: Session = { token: res.token, playerId: res.playerId, code: res.code };
-      saveSession(s);
       if (practice) {
-        await callGame(s, 'add_bots', { count: 4 }).catch(() => {});
+        try {
+          await callGame(s, 'add_bots', { count: 4 });
+        } catch (e) {
+          setError(e instanceof Error ? e.message : 'Could not add practice bots.');
+        }
       }
-      setSession(s);
-      setScreen('room');
-      await refresh();
+      enterRoom(s, p.name);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.');
     } finally {
@@ -127,7 +180,7 @@ export default function App() {
     setError(null);
     try {
       await callGame(session, 'add_bots', { count });
-      await refresh();
+      await refresh(session);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not add bots.');
     } finally {
@@ -135,16 +188,13 @@ export default function App() {
     }
   }
 
-  async function handleJoin(p: { name: string; avatar: string; color: string; equip: Equip }) {
+  async function handleJoin(p: { name: string; equip: Equip }) {
     setBusy(true);
     setError(null);
     try {
       const res = await callGameNoSession('join', { ...p, code: joinCode.trim().toUpperCase(), walletId });
       const s: Session = { token: res.token, playerId: res.playerId, code: res.code };
-      saveSession(s);
-      setSession(s);
-      setScreen('room');
-      await refresh();
+      enterRoom(s, p.name);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong.');
     } finally {
@@ -153,12 +203,14 @@ export default function App() {
   }
 
   async function handleMove(move: string, extra: Record<string, unknown> = {}) {
-    if (!session) return;
+    if (!session || busy) return;
     setBusy(true);
+    setPending(typeof extra.playerId === 'string' ? extra.playerId : null);
     setError(null);
     try {
       const snap = await callGame(session, 'act', { move, ...extra });
-      setSnapshot(snap as unknown as Snapshot);
+      // A poll started while this move was in flight may have read the previous phase.
+      applySnapshot(session, snap, ++requestSequence.current);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'The move failed.');
     } finally {
@@ -176,22 +228,13 @@ export default function App() {
     }
   }
 
-  async function handleNudge(playerId: string) {
-    if (!session) return;
-    try {
-      await callGame(session, 'nudge', { playerId });
-    } catch {
-      // ignore
-    }
-  }
-
   async function handleStart() {
     if (!session) return;
     setBusy(true);
     setError(null);
     try {
       await callGame(session, 'start');
-      await refresh();
+      await refresh(session);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start.');
     } finally {
@@ -205,7 +248,7 @@ export default function App() {
     setError(null);
     try {
       await callGame(session, 'abort');
-      await refresh();
+      await refresh(session);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not reset the room.');
     } finally {
@@ -213,26 +256,30 @@ export default function App() {
     }
   }
 
-  async function handleLeave() {
-    if (!session) return;
+  async function handleLeave(decrypt = false) {
+    if (!session || busy) return;
     setBusy(true);
+    setError(null);
     try {
       await callGame(session, 'leave');
-    } catch {
-      // leaving anyway
+      if (decrypt) {
+        setWallet(null);
+        setWalletError(false);
+        setMarket('encrypted');
+      }
+      exitRoom();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not leave the room.');
+    } finally {
+      setBusy(false);
     }
-    clearSession();
-    setSession(null);
-    setSnapshot(null);
-    setScreen('home');
-    setBusy(false);
   }
 
   async function handleThemeChange(theme: string) {
     if (!session) return;
     try {
       await callGame(session, 'lobby', { theme });
-      await refresh();
+      await refresh(session);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not change the theme.');
     }
@@ -242,7 +289,7 @@ export default function App() {
     if (!session) return;
     try {
       await callGame(session, 'kick', { playerId });
-      await refresh();
+      await refresh(session);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not remove that player.');
     }
@@ -251,6 +298,20 @@ export default function App() {
   async function handleBuy(itemId: string): Promise<void> {
     const w = await callWallet(walletId, 'buy', { itemId });
     setWallet(w);
+  }
+
+  async function handleCraft(itemId: string): Promise<void> {
+    setWallet(await callWallet(walletId, 'craft', { itemId }));
+  }
+
+  async function handleBuyCache(tier: CacheTier): Promise<void> {
+    setWallet(await callWallet(walletId, 'buy_cache', { tier }));
+  }
+
+  async function handleOpenCache(tier: CacheTier) {
+    const result = await callWallet(walletId, 'open_cache', { tier });
+    setWallet(result.wallet);
+    return result.drop;
   }
 
   async function handleEquipChange(equip: Equip): Promise<void> {
@@ -268,22 +329,13 @@ export default function App() {
     const timer = setTimeout(async () => {
       try {
         const snap = await callGame(session, 'bots');
-        setSnapshot(snap as unknown as Snapshot);
+        applySnapshot(session, snap, ++requestSequence.current);
       } catch {
-        setBotRetry((n) => n + 1);
+        if (currentSession.current === session) setBotRetry((n) => n + 1);
       }
     }, delay);
     return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drivesBots, botKey, botRetry]);
-
-  // Auto-restore: if we have a session, jump back into the room.
-  useEffect(() => {
-    if (session && screen === 'home') {
-      setScreen('room');
-      refresh();
-    }
-  }, [session, screen, refresh]);
+  }, [applySnapshot, drivesBots, session, g?.phase, botKey, botRetry]);
 
   if (screen === 'home' || screen === 'create' || screen === 'join') {
     return (
@@ -293,7 +345,7 @@ export default function App() {
             <div>
               <div className="inline-flex items-center gap-3 mb-3">
                 <Terminal className="w-10 h-10 text-emerald-400" />
-                <h1 className="text-5xl font-black text-emerald-100 tracking-tight">BLACK HAT</h1>
+                <h1 className="text-5xl font-black text-emerald-100 tracking-tight">ZERO DAY</h1>
               </div>
               <p className="text-emerald-500/80 text-sm">
                 A hidden-identity game of patches, exploits, and betrayal.
@@ -332,6 +384,14 @@ export default function App() {
                 Customize character
               </button>
               <button
+                onClick={() => setMarket('browse')}
+                disabled={!isGameApiConfigured}
+                className="w-full flex items-center justify-center gap-2 border border-violet-500/40 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <LockKeyhole className="w-4 h-4 text-violet-300" />
+                Black Market
+              </button>
+              <button
                 onClick={() => setShowRules(true)}
                 className="w-full flex items-center justify-center gap-2 text-emerald-500/80 hover:text-emerald-300 text-sm transition-colors"
               >
@@ -345,6 +405,7 @@ export default function App() {
                 {wallet.btc} BTC
               </div>
             )}
+            <SoundToggle showLabel className="border-emerald-900/60 text-emerald-300" />
             <p className="text-emerald-800 text-xs">5–10 players · one phone each · about 20 minutes</p>
           </div>
         ) : (
@@ -359,9 +420,7 @@ export default function App() {
             )}
             <ProfileForm
               initialName={profile.name}
-              initialAvatar={profile.avatar}
-              initialColor={profile.color}
-              initialEquip={wallet?.equipped}
+              initialEquip={wallet?.equipped ?? (walletError ? mergeEquip(null) : undefined)}
               mode={screen === 'create' ? 'create' : 'join'}
               joinCode={joinCode}
               onJoinCodeChange={setJoinCode}
@@ -381,37 +440,67 @@ export default function App() {
 
         {showRules && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50" onClick={() => setShowRules(false)}>
-            <div onClick={(e) => e.stopPropagation()}>
+            <div className="max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
               <HowToPlay theme="terminal" onThemeChange={() => {}} canChangeTheme={false} />
             </div>
           </div>
         )}
 
+        {market && (wallet ? (
+          <ChunkErrorBoundary onClose={() => setMarket(null)}>
+            <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/80 text-emerald-300">Connecting to Black Market…</div>}>
+              <BlackMarket wallet={wallet} equip={mergeEquip(wallet.equipped)} initialTier={market === 'encrypted' ? market : undefined}
+                onBuyCache={handleBuyCache} onOpenCache={handleOpenCache} onEquipChange={handleEquipChange} onClose={() => setMarket(null)} />
+            </Suspense>
+          </ChunkErrorBoundary>
+        ) : (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4" role="dialog" aria-modal="true" aria-label="Black Market">
+            <div className="max-w-sm space-y-3 rounded-2xl border border-slate-700 bg-slate-900 p-6 text-center text-sm text-slate-200">
+              <p role="status">{walletError ? 'Could not load your wallet.' : 'Loading your wallet…'}</p>
+              {walletError && <button className="mr-4 text-emerald-300 underline" onClick={() => { setWalletError(false); setWalletRetry((n) => n + 1); }}>Retry</button>}
+              <button className="text-slate-300 underline" onClick={() => setMarket(null)}>Close</button>
+            </div>
+          </div>
+        ))}
+        {showWardrobe && !wallet && walletError && (
+          <div className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-4" onClick={() => setShowWardrobe(false)}>
+            <div className="max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-6 text-center text-sm text-slate-200">
+              Could not load your wardrobe. Check your connection and try again.
+            </div>
+          </div>
+        )}
+
         {showWardrobe && wallet && (
-          <Wardrobe
-            equip={mergeEquip(wallet.equipped)}
-            owned={wallet.owned}
-            btc={wallet.btc}
-            onBuy={handleBuy}
-            onEquipChange={handleEquipChange}
-            onClose={() => setShowWardrobe(false)}
-          />
+          <ChunkErrorBoundary onClose={() => setShowWardrobe(false)}>
+          <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/80 text-emerald-300">Loading wardrobe…</div>}>
+            <Wardrobe
+              equip={mergeEquip(wallet.equipped)}
+              wallet={wallet}
+              onBuy={handleBuy}
+              onCraft={handleCraft}
+              onBuyCache={handleBuyCache}
+              onOpenCache={handleOpenCache}
+              onEquipChange={handleEquipChange}
+              onClose={() => setShowWardrobe(false)}
+            />
+          </Suspense>
+          </ChunkErrorBoundary>
         )}
       </div>
     );
   }
 
-  if (!snapshot) {
+  if (!snapshot || (snapshot.status !== 'lobby' && !snapshot.game)) {
     return (
       <div className="min-h-screen bg-[#05140c] flex items-center justify-center">
         <div className="text-center space-y-3">
           <Terminal className="w-8 h-8 text-emerald-400 mx-auto animate-pulse" />
           <p className="text-emerald-300 text-sm">Connecting to the room…</p>
-          {error && (
+          {(roomError || snapshot) && (
             <div className="max-w-sm space-y-3">
-              <p className="text-red-400 text-sm">{error}</p>
+              {roomError && <p className="text-red-400 text-sm">{roomError}</p>}
               <button
-                onClick={() => { clearSession(); setSession(null); setScreen('home'); }}
+                onClick={exitRoom}
                 className="text-emerald-400 underline text-sm"
               >
                 Leave and go home
@@ -429,12 +518,12 @@ export default function App() {
         snapshot={snapshot}
         code={session?.code ?? snapshot.code}
         onStart={handleStart}
-        onLeave={handleLeave}
+        onLeave={() => void handleLeave()}
         onThemeChange={handleThemeChange}
         onKick={handleKick}
         onAddBots={handleAddBots}
         busy={busy}
-        error={error}
+        error={roomError}
       />
     );
   }
@@ -444,12 +533,11 @@ export default function App() {
       snapshot={snapshot}
       onMove={handleMove}
       onEmote={handleEmote}
-      onNudge={handleNudge}
       onPlayAgain={handlePlayAgain}
       onLeave={handleLeave}
       busy={busy}
       pending={pending}
-      error={error}
+      error={roomError}
       latestEmote={latestEmote}
     />
   );
