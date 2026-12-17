@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { buildAvatarSvg } from '@/lib/avatarSvg';
+import { type CSSProperties, useId, useMemo, useState } from 'react';
+import { buildAvatarSvg, namespaceAvatarIds } from '@/lib/avatarSvg';
 
 export interface Equip {
   base: string;
@@ -20,6 +20,13 @@ export interface Equip {
   earrings?: string;
   age?: string;
   body?: string;
+  eyeColor?: string;
+  clothingGraphic?: string;
+  // Flair layers: backdrop is drawn inside the avatar SVG, the rest by CharacterCard.
+  frame?: string;
+  title?: string;
+  glow?: string;
+  backdrop?: string;
 }
 
 export const DEFAULT_EQUIP: Equip = {
@@ -41,6 +48,12 @@ export const DEFAULT_EQUIP: Equip = {
   earrings: 'none',
   age: '0',
   body: 'm',
+  eyeColor: 'default',
+  clothingGraphic: 'skull',
+  frame: 'none',
+  title: 'none',
+  glow: 'none',
+  backdrop: 'none',
 };
 
 export function mergeEquip(e: Partial<Equip> | null | undefined): Equip {
@@ -54,6 +67,10 @@ export const SKINS: Record<string, string> = {
   tone4: '#a9714b',
   tone5: '#7c4a2d',
   tone6: '#5b3420',
+  tone7: '#fbe4d6', // porcelain
+  tone8: '#b99a5e', // olive
+  tone9: '#3f2417', // ebony
+  tone10: '#d98a6c', // ruddy
 };
 
 export const HAIR_COLORS: Record<string, string> = {
@@ -65,6 +82,14 @@ export const HAIR_COLORS: Record<string, string> = {
   blue: '#3b6ea5',
   green: '#3f7d4e',
   pink: '#d16a8a',
+  platinum: '#e5e1d3',
+  white: '#f6f6f4',
+  neonpink: '#ff3fa4',
+  neonblue: '#2dd4ff',
+  neongreen: '#39ff6a',
+  lavender: '#b7a4e8',
+  mint: '#9be3c8',
+  peach: '#ffc2a1',
 };
 
 export const OUTFIT_COLORS: Record<string, string> = {
@@ -75,7 +100,30 @@ export const OUTFIT_COLORS: Record<string, string> = {
   teal: '#22606b',
   charcoal: '#23272e',
   sand: '#b09a6a',
+  crimson: '#b3202f',
+  gold: '#c9971c',
+  neonpink: '#ff3fa4',
+  neonblue: '#2dd4ff',
+  neonlime: '#b5ff2d',
+  lavender: '#b7a4e8',
+  mint: '#9be3c8',
+  peach: '#ffc2a1',
 };
+
+export const EYE_COLORS: Record<string, string> = {
+  brown: '#6b3f1f',
+  blue: '#3b82f6',
+  green: '#22a35a',
+  hazel: '#a0762b',
+  gray: '#94a3b8',
+  amber: '#f59e0b',
+  violet: '#8b5cf6',
+  crimson: '#dc2626',
+  cyan: '#22d3ee',
+};
+
+/** Avatars clip themselves to a rounded square; overlays (frames, glow) use this radius to match. */
+export const AVATAR_RADIUS = '17.14%';
 
 export interface CharacterDef {
   id: string;
@@ -101,19 +149,6 @@ export const BASES: CharacterDef[] = [
   { id: 'tenx', name: '10x Legend', blurb: 'Closes tickets from the beach.' },
   { id: 'basement', name: 'Basement Dweller', blurb: "Mom says dinner's ready." },
 ];
-
-const BASE_IDS = new Set(BASES.map((b) => b.id));
-
-export const HAIR_STYLES = [
-  'none', 'short', 'buzz', 'sidepart', 'widow', 'receding', 'professor', 'round', 'wavy', 'curly', 'shaggy', 'mullet', 'frizzle',
-  'bob', 'blunt', 'shoulder', 'long', 'sleek', 'strand', 'waves', 'curls', 'afro', 'afroband', 'bun', 'locs', 'dread', 'flowers',
-  'hijab', 'turban', 'mohawk',
-];
-export const HEADGEAR = ['none', 'beanie', 'cap', 'bandana', 'catears', 'hardhat', 'propeller', 'fedora', 'headphones', 'vr', 'wizard', 'crown', 'halo'];
-export const EYEWEAR = ['none', 'roundspecs', 'glasses', 'wayfarers', 'shades', 'retro', 'eyepatch', 'monocle', 'visor', 'pixel'];
-export const OUTFITS = ['hoodie', 'scoop', 'vneck', 'skulltee', 'overall', 'tshirt', 'flannel', 'turtleneck', 'blazer', 'vest', 'labcoat', 'suit'];
-export const HELD_ITEMS = ['none', 'coffee', 'usb', 'phone', 'pizza', 'floppy', 'energy', 'boba', 'wrench', 'rubberduck', 'laptop', 'keyboard'];
-
 export type FaceLayer = 'eyeShape' | 'brows' | 'mouth' | 'beard' | 'makeup' | 'earrings';
 
 export const AGES = [
@@ -132,17 +167,18 @@ export const FACE_OPTIONS: Record<FaceLayer, { id: string; name: string }[]> = {
     { id: 'default', name: 'Focused' }, { id: 'happy', name: 'Happy' }, { id: 'squint', name: 'Squint' },
     { id: 'side', name: 'Side-eye' }, { id: 'wink', name: 'Wink' }, { id: 'surprised', name: 'Wide' },
     { id: 'closed', name: 'Sleepy' }, { id: 'eyeRoll', name: 'Eye Roll' }, { id: 'hearts', name: 'Smitten' },
-    { id: 'winkWacky', name: 'Wacky' },
+    { id: 'winkWacky', name: 'Wacky' }, { id: 'cry', name: 'Teary' }, { id: 'xDizzy', name: 'Dizzy' },
   ],
   brows: [
     { id: 'defaultNatural', name: 'Natural' }, { id: 'raisedExcitedNatural', name: 'Raised' }, { id: 'flatNatural', name: 'Flat' },
     { id: 'upDownNatural', name: 'Skeptical' }, { id: 'sadConcernedNatural', name: 'Worried' }, { id: 'frownNatural', name: 'Frown' },
-    { id: 'angryNatural', name: 'Angry' },
+    { id: 'angryNatural', name: 'Angry' }, { id: 'unibrowNatural', name: 'Unibrow' },
   ],
   mouth: [
     { id: 'smile', name: 'Grin' }, { id: 'default', name: 'Calm' }, { id: 'twinkle', name: 'Smirk' },
     { id: 'serious', name: 'Serious' }, { id: 'tongue', name: 'Tongue' }, { id: 'grimace', name: 'Grimace' },
     { id: 'concerned', name: 'Uh-oh' }, { id: 'disbelief', name: 'Disbelief' }, { id: 'eating', name: 'Snacking' },
+    { id: 'sad', name: 'Sad' }, { id: 'screamOpen', name: 'Scream' },
   ],
   beard: [
     { id: 'none', name: 'Clean Shaven' }, { id: 'stubble', name: 'Stubble' }, { id: 'full', name: 'Full Beard' },
@@ -156,41 +192,91 @@ export const FACE_OPTIONS: Record<FaceLayer, { id: string; name: string }[]> = {
   ],
 };
 
-export function CharacterAvatar({ equip, size = 64, className }: {
-  equip: Equip;
-  size?: number;
-  className?: string;
+const EXPRESSIONS = {
+  concerned: { brows: 'sadConcernedNatural', eyeShape: 'side', mouth: 'concerned' },
+  happy: { eyeShape: 'happy', mouth: 'smile' },
+  alarmed: { eyeShape: 'surprised', mouth: 'screamOpen' },
+  eyeRoll: { eyeShape: 'eyeRoll' },
+  surprised: { eyeShape: 'surprised' },
+  smile: { mouth: 'smile' },
+  disbelief: { eyeShape: 'surprised', mouth: 'disbelief' },
+  revoked: { eyeShape: 'xDizzy' },
+  investigated: { eyeShape: 'side', mouth: 'grimace' },
+  sad: { eyeShape: 'cry', mouth: 'sad' },
+  focused: {},
+} satisfies Record<string, Partial<Equip>>;
+
+export type CharacterMood = keyof typeof EXPRESSIONS;
+
+function LivePortrait({ svg, label, size, className, mood }: {
+  svg: string;
+  label: string;
+  size: number;
+  className: string;
+  mood?: CharacterMood;
 }) {
-  const e = mergeEquip(equip);
-  const key = [e.base, e.skin, e.hair, e.head, e.eyes, e.outfit, e.held, e.hairTint, e.outfitTint, e.beard, e.beardTint, e.eyeShape, e.brows, e.mouth, e.makeup, e.earrings, e.age, e.body].join('|');
-  const src = useMemo(() => {
-    const svg = buildAvatarSvg(e, {
-      skin: SKINS[e.skin] ?? SKINS.tone2,
-      hair: HAIR_COLORS[e.hairTint ?? 'black'] ?? HAIR_COLORS.black,
-      beard: HAIR_COLORS[e.beardTint ?? 'black'] ?? HAIR_COLORS.black,
-      outfit: OUTFIT_COLORS[e.outfitTint ?? 'slate'] ?? OUTFIT_COLORS.slate,
-    });
-    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  const id = useId();
+  const markup = useMemo(() => ({
+    __html: namespaceAvatarIds(svg, `zd-avatar-${id.replace(/:/g, '')}`),
+  }), [id, svg]);
+  const [timing] = useState(() => {
+    const doubleBlink = Math.random() < 0.45;
+    const blink = (4 + Math.random() * 3) * (doubleBlink ? 2 : 1);
+    const glance = 7 + Math.random() * 6;
+    return {
+      '--zd-blink-period': `${blink}s`,
+      '--zd-blink-delay': `${-Math.random() * blink}s`,
+      '--zd-glance-period': `${glance}s`,
+      '--zd-glance-delay': `${-Math.random() * glance}s`,
+      '--zd-breath-delay': `${-Math.random() * 4}s`,
+      '--zd-blink-name': doubleBlink ? 'zd-portrait-double-blink' : 'zd-portrait-blink',
+    };
+  });
 
   return (
-    <img
-      src={src}
-      alt={`${BASES.find((b) => b.id === e.base)?.name ?? 'Developer'} character`}
-      width={size}
-      height={size}
-      className={`shrink-0 select-none drop-shadow-[0_4px_4px_rgba(0,0,0,0.3)] ${className ?? ''}`}
-      style={{ width: size, height: size }}
-      draggable={false}
+    <span
+      role="img"
+      aria-label={label}
+      className={`zd-live-portrait block ${className}`}
+      data-mood={mood}
+      style={{ width: size, height: size, ...timing } as CSSProperties}
+      dangerouslySetInnerHTML={markup}
     />
   );
 }
 
-export function CharacterChip({ equip, className }: { equip: Equip; className?: string }) {
-  return <CharacterAvatar equip={equip} size={20} className={className} />;
-}
+export function CharacterAvatar({ equip, size = 64, className, live = false, mood }: {
+  equip: Equip;
+  size?: number;
+  className?: string;
+  live?: boolean;
+  mood?: CharacterMood;
+}) {
+  const e = { ...mergeEquip(equip), ...(live && mood ? EXPRESSIONS[mood] : undefined) };
+  const key = JSON.stringify([e.base, e.skin, e.hair, e.head, e.eyes, e.outfit, e.held, e.hairTint, e.outfitTint, e.beard, e.beardTint, e.eyeShape, e.brows, e.mouth, e.makeup, e.earrings, e.age, e.body, e.eyeColor, e.clothingGraphic, e.backdrop]);
+  const svg = useMemo(() => buildAvatarSvg(e, {
+    skin: SKINS[e.skin] ?? SKINS.tone2,
+    hair: HAIR_COLORS[e.hairTint ?? 'black'] ?? HAIR_COLORS.black,
+    beard: HAIR_COLORS[e.beardTint ?? 'black'] ?? HAIR_COLORS.black,
+    outfit: OUTFIT_COLORS[e.outfitTint ?? 'slate'] ?? OUTFIT_COLORS.slate,
+    eye: EYE_COLORS[e.eyeColor ?? ''],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [key]);
+  const src = useMemo(() => live ? undefined : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, [live, svg]);
+  const label = `${BASES.find((b) => b.id === e.base)?.name ?? 'Developer'} character`;
+  const portraitClass = `shrink-0 select-none drop-shadow-[0_4px_4px_rgba(0,0,0,0.3)] ${className ?? ''}`;
 
-export function isKnownBase(id: string): boolean {
-  return BASE_IDS.has(id);
+  if (live) return <LivePortrait svg={svg} label={label} size={size} className={portraitClass} mood={mood} />;
+
+  return (
+    <img
+      src={src}
+      alt={label}
+      width={size}
+      height={size}
+      className={portraitClass}
+      style={{ width: size, height: size }}
+      draggable={false}
+    />
+  );
 }

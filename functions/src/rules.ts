@@ -1,10 +1,11 @@
 /*
- * blackhat/rules.ts — game rules engine for "Black Hat".
+ * rules.ts — game rules engine for "Zero Day".
  * Pure functions: no I/O, no secrets logged. Original theme and wording;
  * mechanics follow the classic hidden-role deduction loop.
  */
 export type Side = 'white' | 'black';
 export type RoleKind = 'white' | 'black' | 'root';
+export type WinReason = 'patches' | 'root_locked_out' | 'exploits' | 'root_elected';
 export type Phase =
   | 'nominate'
   | 'vote'
@@ -45,6 +46,8 @@ export interface State {
   botNotes?: Record<string, Record<string, Side>>; // background-check results a bot ran itself
   powerTarget?: string | null;
   winner: 'white' | 'black' | null;
+  winReason: WinReason | null;
+  startedAt: number;
   log: string[];
 }
 
@@ -102,6 +105,7 @@ export function startGame(playerIds: string[]): State {
   if (playerIds.length < MIN_PLAYERS || playerIds.length > MAX_PLAYERS) {
     throw new Error(`need ${MIN_PLAYERS}-${MAX_PLAYERS} players`);
   }
+  const leadIdx = Math.floor(Math.random() * playerIds.length);
   return {
     deck: makeDeck(),
     discard: [],
@@ -110,8 +114,8 @@ export function startGame(playerIds: string[]): State {
     roles: dealRoles(playerIds),
     order: [...playerIds],
     dead: [],
-    leadIdx: 0,
-    presidentId: playerIds[0],
+    leadIdx,
+    presidentId: playerIds[leadIdx],
     chancellorId: null,
     lastPresidentId: null,
     lastChancellorId: null,
@@ -124,6 +128,8 @@ export function startGame(playerIds: string[]): State {
     sawCards: null,
     lastInvestigation: null,
     winner: null,
+    winReason: null,
+    startedAt: Date.now(),
     log: ['Connection established. The first Team Lead takes the chair.'],
   };
 }

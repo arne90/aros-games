@@ -1,0 +1,85 @@
+.zd-live-portrait > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zd-live-portrait .zd-portrait-blink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: var(--zd-blink-name) var(--zd-blink-period) ease-in-out var(--zd-blink-delay) infinite;
+  }
+
+  .zd-live-portrait .zd-portrait-eyes {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: zd-portrait-glance var(--zd-glance-period) ease-in-out var(--zd-glance-delay) infinite;
+  }
+
+  .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes {
+    animation: none;
+    /* Hand, vote and veto panels are above the seats on phones and to the left on desktop. */
+    transform: translate(0, -4px);
+  }
+
+  .zd-seat-grid[data-gaze='seats'] { --zd-seat-gaze: translateX(4px); }
+  .zd-seat-grid[data-gaze='seats'] > :nth-child(even) { --zd-seat-gaze: translateX(-4px); }
+  .zd-seat-grid[data-gaze='seats'] .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes {
+    transform: var(--zd-seat-gaze);
+  }
+
+  .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes {
+    transform: translateY(4px);
+  }
+
+  @media (min-width: 640px) and (max-width: 1023px) {
+    .zd-seat-grid[data-gaze='seats'] > :nth-child(n) { --zd-seat-gaze: translateX(4px); }
+    .zd-seat-grid[data-gaze='seats'] > :nth-child(3n) { --zd-seat-gaze: translateX(-4px); }
+  }
+
+  @media (min-width: 1024px) {
+    .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes,
+    .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes { transform: translateX(-4px); }
+  }
+
+  .zd-live-portrait .zd-portrait-head,
+  .zd-live-portrait .zd-portrait-torso {
+    transform-box: view-box;
+    transform-origin: 50% 100%;
+    animation: var(--zd-breathe) 4s ease-in-out var(--zd-breath-delay) infinite;
+  }
+
+  .zd-live-portrait .zd-portrait-head { --zd-breathe: zd-portrait-head-breathe; }
+  .zd-live-portrait .zd-portrait-torso { --zd-breathe: zd-portrait-torso-breathe; }
+
+  .zd-portrait-inactive .zd-live-portrait :is(.zd-portrait-blink, .zd-portrait-eyes, .zd-portrait-head, .zd-portrait-torso) {
+    animation: none;
+  }
+}
+
+@keyframes zd-portrait-blink {
+  0%, 46%, 48.4%, 100% { transform: none; }
+  47.2% { transform: scaleY(0.1); }
+}
+
+/* A two-cycle pattern: an ordinary blink and a later pair of quick blinks. */
+@keyframes zd-portrait-double-blink {
+  0%, 23%, 24.2%, 73%, 74.2%, 75.1%, 76.3%, 100% { transform: none; }
+  23.6%, 73.6%, 75.7% { transform: scaleY(0.1); }
+}
+
+@keyframes zd-portrait-glance {
+  0%, 18%, 30%, 72%, 84%, 100% { transform: none; }
+  20%, 28% { transform: translateX(2px); }
+  74%, 82% { transform: translateX(-2px); }
+}
+
+@keyframes zd-portrait-torso-breathe {
+  50% { transform: scale(1.015); }
+}
+
+@keyframes zd-portrait-head-breathe {
+  /* 3 canvas units is about half a screen pixel at seat sizes. */
+  50% { transform: translateY(-3px); }
+}

@@ -9,6 +9,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+      '@catalog': fileURLToPath(new URL('../../functions/src/catalog.ts', import.meta.url)),
       '@aros-games/firebase': fileURLToPath(
         new URL('../../packages/firebase/src/index.ts', import.meta.url),
       ),

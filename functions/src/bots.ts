@@ -1,5 +1,5 @@
 /*
- * blackhat/bots.ts — computer players. A bot decides only from what a human in
+ * bots.ts — computer players. A bot decides only from what a human in
  * its seat could know: its role, its known allies, its own hand and checks,
  * and the public record of teams and enacted cards.
  */
@@ -12,7 +12,7 @@ import {
   knownAllies,
   ROOT_ELECTION_EXPLOITS,
 } from './rules';
-import { type MoveInput, type ActResult, dispatch } from './engine';
+import { type MoveInput, type ActResult, type NameLookup, dispatch } from './engine';
 
 export function actorsNeeded(state: State): string[] {
   switch (state.phase) {
@@ -62,16 +62,16 @@ function mindOf(state: State, me: string): Mind {
 
 const chance = (p: number) => Math.random() < p;
 const byLeastSus = (m: Mind) => (a: string, b: string) => m.sus(a) - m.sus(b);
-const pickRandom = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)];
+const pickRandom = <T,>(xs: T[]): T | undefined => xs[Math.floor(Math.random() * xs.length)];
 const rootOf = (state: State) => state.order.find((id) => state.roles[id] === 'root');
 
-function others(state: State, me: string): string[] {
-  return alivePlayers(state).filter((id) => id !== me);
+// Fall back to an eligible seat if the strategy has no preferred target.
+function targetMove(move: string, eligible: string[], preferred?: string): MoveInput | null {
+  const playerId = preferred && eligible.includes(preferred) ? preferred : eligible[0];
+  return playerId ? { move, playerId } : null;
 }
 
-function nominateFor(state: State, m: Mind): string {
-  const bl = blacklist(state);
-  const eligible = others(state, m.me).filter((id) => !bl.includes(id));
+function nominateFor(state: State, m: Mind, eligible: string[]): string | undefined {
   if (m.black) {
     const root = rootOf(state);
     if (state.exploitCount >= ROOT_ELECTION_EXPLOITS && root && m.allies.has(root) && eligible.includes(root)) return root;
@@ -131,40 +131,46 @@ function legislateFor(state: State, m: Mind, hand: Side[]): MoveInput {
   return { move: 'enact', cardIdx: white >= 0 ? white : 0 };
 }
 
-function decide(state: State, me: string): MoveInput {
+function decide(state: State, me: string): MoveInput | null {
   const m = mindOf(state, me);
-  const pool = others(state, me);
+  const pool = alivePlayers(state).filter((id) => id && id !== me);
   switch (state.phase) {
-    case 'nominate':
-      return { move: 'nominate', playerId: nominateFor(state, m) };
+    case 'nominate': {
+      const blocked = blacklist(state);
+      const eligible = pool.filter((id) => !blocked.includes(id));
+      return targetMove('nominate', eligible, nominateFor(state, m, eligible));
+    }
     case 'vote':
       return { move: 'vote', approve: voteFor(state, m) };
     case 'legislate_president':
       return { move: 'discard', cardIdx: discardFor(state, m, state.hand ?? []) };
     case 'legislate_chancellor':
       return legislateFor(state, m, state.chancellorHand ?? []);
-    case 'veto_proposed':
-      return { move: 'veto_decision', accept: !m.black && state.failCount < 2 };
+    case 'veto_proposed': {
+      // A White Hat can see the two cards they passed. If both are Exploits,
+      // even chaos is preferable to enacting a guaranteed Exploit.
+      const hand = state.chancellorHand;
+      return { move: 'veto_decision', accept: !m.black && !m.root && !!hand?.length && !hand.includes('white') };
+    }
     case 'exec_peek':
       return { move: 'peek' };
     case 'exec_investigate': {
       const open = pool.filter((id) => !state.investigated?.includes(id));
       const nonAllies = open.filter((id) => !m.allies.has(id));
-      const target = m.black
-        ? pickRandom(nonAllies.length ? nonAllies : open)
-        : [...open].sort((a, b) => m.sus(b) - m.sus(a))[0];
-      return { move: 'investigate', playerId: target };
+      const preferred = m.black ? pickRandom(nonAllies) : [...open].sort((a, b) => m.sus(b) - m.sus(a))[0];
+      return targetMove('investigate', open, preferred);
     }
     case 'exec_pick': {
       const allies = pool.filter((id) => m.allies.has(id));
-      return { move: 'pick', playerId: m.black && allies.length ? pickRandom(allies) : [...pool].sort(byLeastSus(m))[0] };
+      const preferred = m.black && allies.length ? pickRandom(allies) : [...pool].sort(byLeastSus(m))[0];
+      return targetMove('pick', pool, preferred);
     }
     case 'exec_execute': {
       if (m.black) {
         const whites = pool.filter((id) => !m.allies.has(id) && id !== rootOf(state));
-        return { move: 'execute', playerId: [...(whites.length ? whites : pool)].sort(byLeastSus(m))[0] };
+        return targetMove('execute', pool, [...(whites.length ? whites : pool)].sort(byLeastSus(m))[0]);
       }
-      return { move: 'execute', playerId: [...pool].sort((a, b) => m.sus(b) - m.sus(a))[0] };
+      return targetMove('execute', pool, [...pool].sort((a, b) => m.sus(b) - m.sus(a))[0]);
     }
     default:
       return { move: 'none' };
@@ -178,13 +184,19 @@ function remember(state: State, botId: string) {
 }
 
 // Plays every bot move that is due right now (all bot votes together, otherwise one bot action).
-export function runBotStep(state: State, isBot: (id: string) => boolean): ActResult & { acted: number } {
+export function runBotStep(
+  state: State,
+  isBot: (id: string) => boolean,
+  nameOf: NameLookup,
+): ActResult & { acted: number } {
   const due = actorsNeeded(state).filter(isBot);
   const actors = state.phase === 'vote' ? due : due.slice(0, 1);
   let acted = 0;
   for (const id of actors) {
     if (state.phase === 'game_over') break;
-    const res = dispatch(state, id, decide(state, id));
+    const move = decide(state, id);
+    if (!move) return { error: 'No eligible target for this bot move.', acted };
+    const res = dispatch(state, id, move, nameOf);
     if (res.error) return { ...res, acted };
     remember(state, id);
     acted++;

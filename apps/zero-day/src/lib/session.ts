@@ -1,12 +1,32 @@
 import { Session } from './types';
 
-const KEY = 'blackhat-session';
-const WALLET_KEY = 'blackhat-wallet-id';
+const KEY = 'zeroday-session';
+const WALLET_KEY = 'zeroday-wallet-id';
+const HANDLE_KEY = 'zeroday-handle';
 
 /**
- * Phase A still uses the Supabase wallet API, which only accepts UUID ids.
- * When signed in, keep a stable per-account UUID in localStorage. Phase B will
- * move wallets to Firebase keyed directly by uid.
+ * One-time move from the game's old "blackhat-*" keys so existing players keep
+ * their wallet id (and with it their BTC and items), session and handle.
+ */
+function migrateLegacyKeys() {
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const oldKey = localStorage.key(i);
+      if (!oldKey?.startsWith('blackhat-')) continue;
+      const newKey = `zeroday-${oldKey.slice('blackhat-'.length)}`;
+      const value = localStorage.getItem(oldKey);
+      if (value !== null && localStorage.getItem(newKey) === null) localStorage.setItem(newKey, value);
+      localStorage.removeItem(oldKey);
+    }
+  } catch {
+    // storage unavailable
+  }
+}
+migrateLegacyKeys();
+
+/**
+ * The wallet API only accepts UUID ids. When signed in, keep a stable
+ * per-account UUID in localStorage.
  */
 export function loadWalletId(preferredUid?: string | null): string {
   const storageKey = preferredUid ? `${WALLET_KEY}:${preferredUid}` : WALLET_KEY;
@@ -36,4 +56,20 @@ export function saveSession(s: Session) {
 
 export function clearSession() {
   localStorage.removeItem(KEY);
+}
+
+export function loadHandle(): string {
+  try {
+    return localStorage.getItem(HANDLE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+export function saveHandle(name: string) {
+  try {
+    localStorage.setItem(HANDLE_KEY, name);
+  } catch {
+    // storage unavailable
+  }
 }

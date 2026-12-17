@@ -28,10 +28,10 @@ export function HowToPlay({ theme, onThemeChange, canChangeTheme }: Props) {
   const t = THEMES[theme] ?? THEMES.terminal;
 
   return (
-    <div className={`${t.panel} border rounded-2xl p-6 max-w-2xl w-full`}>
+    <div className={`${t.panel} border rounded-2xl p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto`}>
       <div className="flex items-center gap-3 mb-4">
         <Terminal className={`w-6 h-6 ${t.accent}`} />
-        <h2 className={`text-2xl font-bold ${t.text}`}>How to Play Black Hat</h2>
+        <h2 className={`text-2xl font-bold ${t.text}`}>How to Play Zero Day</h2>
       </div>
 
       <div className="flex gap-2 mb-5 flex-wrap">
@@ -72,7 +72,7 @@ export function HowToPlay({ theme, onThemeChange, canChangeTheme }: Props) {
         )}
         {tab === 'round' && (
           <>
-            <p><strong>1. Nominate.</strong> The Team Lead picks an Architect. Term limits apply — the last Team Lead and Architect can&apos;t repeat immediately.</p>
+            <p><strong>1. Nominate.</strong> The Team Lead picks an Architect. Term limits apply — the last Team Lead and Architect can&apos;t repeat immediately (with 5 or fewer players alive, only the last Architect is blocked).</p>
             <p><strong>2. Vote.</strong> Everyone votes yes or no at once. Majority yes elects the team. Three failed votes in a row: the top card of the deck is enacted automatically.</p>
             <p><strong>3. Legislate.</strong> The Lead draws 3 cards, secretly discards 1, passes 2 to the Architect. The Architect discards 1 and enacts the other — Patch or Exploit.</p>
             <p><strong>4. Powers.</strong> Exploits on the board grant the Lead dangerous powers: background checks, deck peeks, hand-picking the next Lead, and revoking access.</p>
@@ -108,7 +108,7 @@ export function HowToPlay({ theme, onThemeChange, canChangeTheme }: Props) {
             <p className={`mt-3 ${t.textDim}`}>
               <strong>Investigate:</strong> secretly see one player&apos;s true team. <strong>Peek:</strong> secretly see the next 3 cards.
               <strong> Hand-pick:</strong> choose who leads next. <strong>Revoke:</strong> lock a player out of the game.
-              If they were the Root, White Hats win instantly. <strong>Veto:</strong> the Architect can propose scrapping the whole hand; if the Lead agrees, nothing is enacted.
+              If they were the Root, White Hats win instantly. <strong>Veto:</strong> the Architect can propose scrapping the whole hand; if the Lead agrees, nothing is enacted, but the failed-vote tracker still advances by one.
             </p>
           </div>
         )}

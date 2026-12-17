@@ -11,7 +11,8 @@
     "dev:zero-day": "npm run dev -w @aros-games/zero-day",
     "build": "npm run build -w @aros-games/zero-day",
     "build:zero-day": "npm run build -w @aros-games/zero-day",
-    "typecheck": "npm run typecheck -w @aros-games/firebase && npm run typecheck -w @aros-games/auth && npm run typecheck -w @aros-games/zero-day"
+    "typecheck": "npm run typecheck -w @aros-games/firebase && npm run typecheck -w @aros-games/auth && npm run typecheck -w @aros-games/zero-day",
+    "lint": "npm run lint -w @aros-games/zero-day"
   },
   "engines": {
     "node": ">=22"

@@ -168,3 +168,36 @@ export const ARCHETYPES: Record<string, Archetype> = {
     emblem: floatEmblem('<g transform="rotate(-20)"><path d="M0 26L-22 -18C-8 -26 8 -26 22 -18Z" fill="#fbbf24"/><path d="M-22 -18C-8 -26 8 -26 22 -18L19 -12C6 -18 -6 -18 -19 -12Z" fill="#b45309"/><circle cx="-6" cy="-6" r="4.5" fill="#dc2626"/><circle cx="6" cy="4" r="4.5" fill="#dc2626"/><circle cx="-1" cy="14" r="3.5" fill="#dc2626"/></g>'),
   },
 };
+
+// Backdrop overrides equipped from the wardrobe (Equip.backdrop). "none" keeps the archetype's own scene.
+export const BACKDROPS: Record<string, string> = {
+  bdgrid: grad('bgo', '#1d4ed8', '#1e3a8a')
+    + Array.from({ length: 15 }, (_, i) => `<path d="M${i * 20} 0V280M0 ${i * 20}H280" stroke="#bfdbfe${i % 5 ? '33' : '66'}" stroke-width="${i % 5 ? 1 : 2}"/>`).join('')
+    + '<circle cx="224" cy="64" r="30" fill="none" stroke="#e0f2fe99" stroke-width="2"/><path d="M224 28V100M188 64H260" stroke="#e0f2fe66" stroke-width="1.5"/>'
+    + `<text x="16" y="260" ${mono} font-size="12" fill="#e0f2fe99">REV A / SCALE 1:1</text>`,
+  bdstars: grad('bgo', '#020617', '#1e1b4b')
+    + Array.from({ length: 36 }, (_, i) => {
+      const x = (i * 97 + 31) % 270 + 5;
+      const y = (i * 53 + 17) % 190 + 6;
+      return `<circle cx="${x}" cy="${y}" r="${i % 7 === 0 ? 2.6 : i % 3 === 0 ? 1.8 : 1.1}" fill="#f8fafc" opacity="${0.5 + (i % 4) * 0.12}"/>`;
+    }).join('')
+    + '<circle cx="222" cy="56" r="26" fill="#fef3c7"/><circle cx="212" cy="50" r="26" fill="#0b1030"/><path d="M0 250C60 224 120 238 180 226C220 218 250 224 280 214V280H0Z" fill="#0f172a"/>',
+  bdserver: grad('bgo', '#0f172a', '#020617')
+    + [10, 100, 190].map((x) => `<rect x="${x}" y="14" width="80" height="256" rx="4" fill="#111827" stroke="#334155" stroke-width="2"/>`
+      + Array.from({ length: 8 }, (_, r) => `<rect x="${x + 6}" y="${22 + r * 30}" width="68" height="22" rx="2" fill="#1f2937"/><circle cx="${x + 14}" cy="${33 + r * 30}" r="2.6" fill="${(x + r) % 3 === 0 ? '#f59e0b' : '#4ade80'}"/><path d="M${x + 24} ${33 + r * 30}H${x + 64}" stroke="#475569" stroke-width="2" stroke-dasharray="4 3"/>`).join('')).join('')
+    + '<rect width="280" height="280" fill="#020617" opacity="0.25"/>',
+  bdsunset: grad('bgo', '#2e1065', '#be185d')
+    + '<circle cx="140" cy="150" r="70" fill="#fde047"/><path d="M60 128H220M70 146H210M80 164H200M92 182H188" stroke="#be185d" stroke-width="7"/><rect y="188" width="280" height="92" fill="#1e1b4b"/>'
+    + Array.from({ length: 8 }, (_, i) => `<path d="M${i * 40 - 20} 280L${140 + (i - 3.5) * 14} 188" stroke="#f0abfc99" stroke-width="2"/>`).join('')
+    + [196, 212, 236, 268].map((y) => `<path d="M0 ${y}H280" stroke="#f0abfc88" stroke-width="2"/>`).join(''),
+  // Static glyph rain; CharacterCard layers the animated CSS rain over it for the legendary version.
+  bdmatrix: '<rect width="280" height="280" fill="#00110a"/>'
+    + Array.from({ length: 14 }, (_, c) => Array.from({ length: 11 }, (_, r) => {
+      const ch = '01ｱｲｳｴｵｶｷ'.charAt((c * 7 + r * 3) % 8);
+      const op = Math.max(0.12, 1 - ((r + c * 3) % 11) * 0.1);
+      return `<text x="${c * 20 + 4}" y="${r * 26 + 20}" ${mono} font-size="16" fill="${r === (c * 5) % 11 ? '#d1fae5' : '#22c55e'}" opacity="${op.toFixed(2)}">${ch}</text>`;
+    }).join('')).join(''),
+  bdcrt: '<rect width="280" height="280" fill="#04140d"/><defs><radialGradient id="bgcrt" cx="0.5" cy="0.5" r="0.7"><stop offset="0" stop-color="#34d39955"/><stop offset="1" stop-color="#00000000"/></radialGradient></defs><rect width="280" height="280" fill="url(#bgcrt)"/>'
+    + Array.from({ length: 70 }, (_, i) => `<rect y="${i * 4}" width="280" height="1.6" fill="#000" opacity="0.28"/>`).join('')
+    + `<text x="16" y="36" ${mono} font-size="14" fill="#34d399aa">&gt; login: root_</text>`,
+};
