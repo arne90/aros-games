@@ -21,6 +21,10 @@ export interface Equip {
   age?: string;
   body?: string;
   eyeColor?: string;
+  eyeColorLeft?: string;
+  eyeColorRight?: string;
+  pattern?: string;
+  faceMark?: string;
   clothingGraphic?: string;
   // Flair layers: backdrop is drawn inside the avatar SVG, the rest by CharacterCard.
   frame?: string;
@@ -49,6 +53,10 @@ export const DEFAULT_EQUIP: Equip = {
   age: '0',
   body: 'm',
   eyeColor: 'default',
+  eyeColorLeft: 'cyan',
+  eyeColorRight: 'amber',
+  pattern: 'none',
+  faceMark: 'none',
   clothingGraphic: 'skull',
   frame: 'none',
   title: 'none',
@@ -120,6 +128,7 @@ export const EYE_COLORS: Record<string, string> = {
   violet: '#8b5cf6',
   crimson: '#dc2626',
   cyan: '#22d3ee',
+  cyberRed: '#ff3859',
 };
 
 /** Avatars clip themselves to a rounded square; overlays (frames, glow) use this radius to match. */
@@ -253,13 +262,15 @@ export function CharacterAvatar({ equip, size = 64, className, live = false, moo
   mood?: CharacterMood;
 }) {
   const e = { ...mergeEquip(equip), ...(live && mood ? EXPRESSIONS[mood] : undefined) };
-  const key = JSON.stringify([e.base, e.skin, e.hair, e.head, e.eyes, e.outfit, e.held, e.hairTint, e.outfitTint, e.beard, e.beardTint, e.eyeShape, e.brows, e.mouth, e.makeup, e.earrings, e.age, e.body, e.eyeColor, e.clothingGraphic, e.backdrop]);
+  const key = JSON.stringify([e.base, e.skin, e.hair, e.head, e.eyes, e.outfit, e.held, e.hairTint, e.outfitTint, e.beard, e.beardTint, e.eyeShape, e.brows, e.mouth, e.makeup, e.earrings, e.age, e.body, e.eyeColor, e.eyeColorLeft, e.eyeColorRight, e.pattern, e.faceMark, e.clothingGraphic, e.backdrop]);
   const svg = useMemo(() => buildAvatarSvg(e, {
     skin: SKINS[e.skin] ?? SKINS.tone2,
     hair: HAIR_COLORS[e.hairTint ?? 'black'] ?? HAIR_COLORS.black,
     beard: HAIR_COLORS[e.beardTint ?? 'black'] ?? HAIR_COLORS.black,
     outfit: OUTFIT_COLORS[e.outfitTint ?? 'slate'] ?? OUTFIT_COLORS.slate,
-    eye: EYE_COLORS[e.eyeColor ?? ''],
+    eye: e.eyeColor === 'heterochromia'
+      ? [EYE_COLORS[e.eyeColorLeft ?? ''] ?? EYE_COLORS.cyan, EYE_COLORS[e.eyeColorRight ?? ''] ?? EYE_COLORS.amber]
+      : EYE_COLORS[e.eyeColor ?? ''],
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [key]);
   const src = useMemo(() => live ? undefined : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, [live, svg]);

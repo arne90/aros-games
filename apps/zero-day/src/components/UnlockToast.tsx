@@ -3,16 +3,16 @@ import { getItem, RARITY_STYLE } from '@/lib/cosmetics';
 import type { Equip } from '@/lib/types';
 import { CharacterCard } from './CharacterCard';
 
-export function UnlockToast({ itemIds, equip, newCaches = 0, onDecrypt }: {
-  itemIds?: string[]; equip?: Partial<Equip>; newCaches?: number; onDecrypt?: () => void;
+export function UnlockToast({ itemIds, equip, newCaches = 0, inviteReward = 0, onDecrypt }: {
+  itemIds?: string[]; equip?: Partial<Equip>; newCaches?: number; inviteReward?: number; onDecrypt?: () => void;
 }) {
   const items = (itemIds ?? []).map((id) => getItem(id)).filter((item) => item !== undefined);
-  if (!items.length && !newCaches) return null;
+  if (!items.length && !newCaches && !inviteReward) return null;
 
   return (
-    <aside className="mt-5 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3 text-left" aria-label="Achievement rewards">
+    <aside className="mt-5 rounded-2xl border border-amber-400/40 bg-amber-500/10 p-3 text-left" aria-label="Game rewards">
       <h3 className="flex items-center gap-1.5 text-sm font-bold text-amber-200">
-        <Sparkles className="h-4 w-4" aria-hidden="true" /> {items.length ? 'New unlock!' : 'Achievement reward'}
+        <Sparkles className="h-4 w-4" aria-hidden="true" /> {items.length ? 'New unlock!' : 'Game rewards'}
       </h3>
       {items.length > 0 && <ul className="mt-2 flex flex-wrap gap-2">
         {items.map((item) => (
@@ -22,6 +22,7 @@ export function UnlockToast({ itemIds, equip, newCaches = 0, onDecrypt }: {
           </li>
         ))}
       </ul>}
+      {inviteReward > 0 && <p role="status" className="mt-2 text-sm font-bold text-amber-200">+{inviteReward} BTC invite reward for finishing your first game!</p>}
       {newCaches > 0 && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <p role="status" className="font-mono text-sm font-bold text-amber-200">+{newCaches} Encrypted {newCaches === 1 ? 'Cache' : 'Caches'}</p>

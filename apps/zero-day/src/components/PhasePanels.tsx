@@ -8,6 +8,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { waitingOnYou } from '@/lib/gameCues';
 import { BTC_PAYOUT } from '@/lib/cosmetics';
 import { VictoryEffects } from './VictoryEffects';
+import { Footer } from './Footer';
 import { RevokeStamp, VoteBanner } from './TableCues';
 import type { VoteReveal } from '@/lib/useTableCues';
 import { useCharacterMoods } from '@/lib/useCharacterMoods';
@@ -28,12 +29,15 @@ export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, 
   const whiteWon = g.winner === 'white';
   const payout = g.practice ? BTC_PAYOUT.practice : BTC_PAYOUT.standard;
   const roleOf = (id: string) => g.reveal?.find((r) => r.id === id)?.role;
+  const role = snapshot.you.role ?? roleOf(snapshot.you.id);
+  const winner = g.winner;
+  const won = role && winner ? (role === 'white' ? 'white' : 'black') === winner : null;
   const moods = useCharacterMoods(snapshot);
 
   return (
     <div className="fixed inset-0 z-40 bg-black/90 overflow-y-auto p-4">
-      <VictoryEffects whiteWon={whiteWon} />
-      <div className={`relative ${t.panel} border rounded-3xl p-6 max-w-md mx-auto my-8 text-center`}>
+      {won !== null && winner && <VictoryEffects key={`${snapshot.code}:${g.startedAt}:${snapshot.you.id}`} won={won} team={winner} />}
+      <div className={`relative ${t.panel} border rounded-3xl p-6 max-w-md mx-auto mt-8 mb-4 text-center ${won === false ? 'zd-result-shake' : ''}`}>
         <div className="relative">
           {whiteWon ? (
             <ShieldCheck className="w-14 h-14 text-emerald-400 mx-auto" />
@@ -42,6 +46,13 @@ export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, 
           )}
           {vote && <VoteBanner vote={vote} />}
         </div>
+        {won !== null && (
+          <p className={`mx-auto mt-3 w-fit rounded border px-3 py-1 font-mono text-xs font-bold tracking-[.18em] ${won
+            ? whiteWon ? 'border-emerald-500/60 bg-emerald-950 text-emerald-200' : 'border-red-500/60 bg-red-950 text-rose-200'
+            : 'border-rose-900 bg-slate-950 text-rose-200'}`}>
+            {won ? whiteWon ? 'PATCH DEPLOYED' : 'SYSTEM OWNED' : 'CONNECTION TERMINATED'}
+          </p>
+        )}
         <h2 className={`text-3xl font-black mt-3 ${whiteWon ? 'text-emerald-400' : 'text-red-400'}`}>
           {whiteWon ? 'White Hats win' : 'Black Hats win'}
         </h2>
@@ -49,7 +60,7 @@ export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, 
           {winText(g.winReason, whiteWon)}
         </p>
 
-        <UnlockToast itemIds={snapshot.you.newUnlocks} newCaches={snapshot.you.newCaches} onDecrypt={() => onLeave(true)} equip={snapshot.players.find((p) => p.id === snapshot.you.id)?.equipped} />
+        <UnlockToast inviteReward={snapshot.you.inviteReward} itemIds={snapshot.you.newUnlocks} newCaches={snapshot.you.newCaches} onDecrypt={() => onLeave(true)} equip={snapshot.players.find((p) => p.id === snapshot.you.id)?.equipped} />
         <div className={`mt-6 text-left space-y-1.5`}>
           {g.practice && (
             <p className={`text-xs ${t.textDim} text-center mb-2`}>Practice game with bots: smaller BTC payout.</p>
@@ -110,6 +121,7 @@ export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, 
           </button>
         </div>
       </div>
+      <Footer />
     </div>
   );
 }

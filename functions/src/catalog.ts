@@ -11,7 +11,7 @@
 
 export type Layer =
   | 'base' | 'hair' | 'head' | 'eyes' | 'outfit' | 'held'
-  | 'frame' | 'title' | 'glow' | 'backdrop';
+  | 'pattern' | 'faceMark' | 'frame' | 'title' | 'glow' | 'backdrop';
 export type Rarity = 'common' | 'rare' | 'epic' | 'legendary';
 
 export type AchievementId =
@@ -29,7 +29,7 @@ export interface Item {
 }
 
 /** Layers that hold a catalog item id (everything else on Equip is an option field). */
-export const LAYERS: Layer[] = ['base', 'hair', 'head', 'eyes', 'outfit', 'held', 'frame', 'title', 'glow', 'backdrop'];
+export const LAYERS: Layer[] = ['base', 'hair', 'head', 'eyes', 'outfit', 'held', 'pattern', 'faceMark', 'frame', 'title', 'glow', 'backdrop'];
 /** The four layers added in Phase 2. */
 export const FLAIR_LAYERS: Layer[] = ['frame', 'title', 'glow', 'backdrop'];
 
@@ -170,6 +170,12 @@ export const CATALOG: Item[] = [
   it('head', 'winterhat4', 'Earflap Hat', 25),
   it('head', 'tinfoil', 'Tinfoil Hat', 35),
   it('head', 'hackermask', 'Hacker Mask', 70),
+  it('head', 'beret', 'Red Team Beret', 30),
+  it('head', 'buckethat', 'Packet Bucket Hat', 30),
+  it('head', 'gogglecap', 'Workshop Goggles', 60),
+  it('head', 'cathedral', 'Spiked Tiara', 100),
+  it('head', 'astralhorns', 'Astral Horns', 200),
+  it('head', 'satellite', 'Satellite Uplink', 100),
   // eyewear
   it('eyes', 'none', 'Bare Eyes', 0),
   it('eyes', 'glasses', 'Glasses', 10),
@@ -199,6 +205,26 @@ export const CATALOG: Item[] = [
   it('outfit', 'collarsweater', 'Collar Sweater', 25),
   it('outfit', 'graphictee', 'Graphic Tee', 25),
   it('outfit', 'crewneck', 'Crew Neck', 15),
+  it('outfit', 'circuithoodie', 'Circuit Hoodie', 100),
+  it('outfit', 'trenchcoat', 'Incognito Trench', 60),
+  it('outfit', 'bomber', 'Flight Bomber', 30),
+  it('outfit', 'fieldlabcoat', 'Field Lab Coat', 60),
+  it('outfit', 'tracksuit', 'Speedrun Tracksuit', 30),
+  it('outfit', 'kimono', 'Midnight Kimono', 100),
+  it('outfit', 'armoredvest', 'Mainframe Armor', 200),
+  it('outfit', 'ribbedneck', 'Ribbed Turtleneck', 30),
+  it('outfit', 'pinstripesuit', 'Executive Three-Piece', 100),
+  it('outfit', 'leatherjacket', 'Black-Ice Leather', 200),
+  // Outfit patterns and face marks can be equipped independently.
+  it('pattern', 'none', 'No Pattern', 0),
+  it('pattern', 'stripes', 'Signal Stripes', 30),
+  it('pattern', 'camo', 'Urban Camo', 60),
+  it('pattern', 'glitch', 'Glitch Weave', 100),
+  it('faceMark', 'none', 'No Face Mark', 0),
+  it('faceMark', 'scar', 'Cheek Scar', 30),
+  it('faceMark', 'freckles', 'Freckles', 30),
+  it('faceMark', 'facepaint', 'Raid Face Paint', 60),
+  it('faceMark', 'cybertattoo', 'Cyber Tattoo', 100),
   // held items
   it('held', 'none', 'Empty Hands', 0),
   it('held', 'coffee', 'Coffee', 10),
@@ -332,7 +358,7 @@ export const OUTFIT_TINTS = [
 ];
 /** tone1-6 are the original tones; tone7-10 are new (porcelain, olive, ebony, ruddy). */
 export const SKIN_TONES = ['tone1', 'tone2', 'tone3', 'tone4', 'tone5', 'tone6', 'tone7', 'tone8', 'tone9', 'tone10'];
-export const EYE_COLORS = ['brown', 'blue', 'green', 'hazel', 'gray', 'amber', 'violet', 'crimson', 'cyan'];
+export const EYE_COLORS = ['brown', 'blue', 'green', 'hazel', 'gray', 'amber', 'violet', 'crimson', 'cyan', 'cyberRed'];
 export const CLOTHING_GRAPHICS = ['bat', 'bear', 'cumbia', 'deer', 'diamond', 'hola', 'pizza', 'resist', 'skull', 'skullOutline'];
 
 /** Option fields on Equip besides the catalog layers: field -> allowed values. */
@@ -340,7 +366,9 @@ export const OPTION_FIELDS: Record<string, string[]> = {
   skin: SKIN_TONES,
   hairTint: HAIR_TINTS,
   outfitTint: OUTFIT_TINTS,
-  eyeColor: ['default', ...EYE_COLORS],
+  eyeColor: ['default', ...EYE_COLORS, 'heterochromia'],
+  eyeColorLeft: EYE_COLORS,
+  eyeColorRight: EYE_COLORS,
   clothingGraphic: CLOTHING_GRAPHICS, // used when outfit === 'graphictee'
   beard: ['none', 'stubble', 'full', 'majestic', 'fancy', 'walrus'],
   beardTint: HAIR_TINTS,
@@ -354,7 +382,7 @@ export const OPTION_FIELDS: Record<string, string[]> = {
 };
 
 export const LAYER_DEFAULTS: Record<Layer, string> = {
-  base: 'generic', hair: 'short', head: 'none', eyes: 'none', outfit: 'hoodie', held: 'none',
+  base: 'generic', hair: 'short', head: 'none', eyes: 'none', outfit: 'hoodie', held: 'none', pattern: 'none', faceMark: 'none',
   frame: 'none', title: 'none', glow: 'none', backdrop: 'none',
 };
 

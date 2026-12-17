@@ -3,6 +3,8 @@
  * Pure functions: no I/O, no secrets logged. Original theme and wording;
  * mechanics follow the classic hidden-role deduction loop.
  */
+import { randomInt } from 'crypto';
+
 export type Side = 'white' | 'black';
 export type RoleKind = 'white' | 'black' | 'root';
 export type WinReason = 'patches' | 'root_locked_out' | 'exploits' | 'root_elected';
@@ -48,6 +50,8 @@ export interface State {
   winner: 'white' | 'black' | null;
   winReason: WinReason | null;
   startedAt: number;
+  phaseStartedAt?: number;
+  everAfk?: string[];
   log: string[];
 }
 
@@ -78,7 +82,7 @@ export function makeDeck(): Side[] {
 export function shuffle<T>(arr: T[]): T[] {
   const out = [...arr];
   for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
+    const j = randomInt(i + 1);
     [out[i], out[j]] = [out[j], out[i]];
   }
   return out;
@@ -105,7 +109,7 @@ export function startGame(playerIds: string[]): State {
   if (playerIds.length < MIN_PLAYERS || playerIds.length > MAX_PLAYERS) {
     throw new Error(`need ${MIN_PLAYERS}-${MAX_PLAYERS} players`);
   }
-  const leadIdx = Math.floor(Math.random() * playerIds.length);
+  const leadIdx = randomInt(playerIds.length);
   return {
     deck: makeDeck(),
     discard: [],
@@ -130,6 +134,7 @@ export function startGame(playerIds: string[]): State {
     winner: null,
     winReason: null,
     startedAt: Date.now(),
+    everAfk: [],
     log: ['Connection established. The first Team Lead takes the chair.'],
   };
 }

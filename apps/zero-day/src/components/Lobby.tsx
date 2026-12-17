@@ -6,6 +6,28 @@ import { HowToPlay } from './HowToPlay';
 import { themeOrDefault, THEMES } from '@/lib/themes';
 import { BASES, mergeEquip } from '@/lib/characters';
 import { CharacterCard, CharacterTitle } from './CharacterCard';
+import { Footer } from './Footer';
+
+export function LobbyHeading() {
+  return (
+    <header>
+      <div className="inline-flex items-center gap-3 mb-3">
+        <svg aria-hidden="true" viewBox="0 0 48 48" className="zd-lobby-icon w-12 h-12 text-emerald-300" fill="none">
+          <rect x="3" y="7" width="42" height="34" rx="7" fill="#0a251b" stroke="currentColor" strokeOpacity=".6" strokeWidth="1.5" />
+          <path d="M4 16h40" stroke="currentColor" opacity=".28" />
+          <path d="M9 12h1m4 0h1m4 0h1" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          <path className="zd-lobby-signal" d="m13 22 7 6-7 6m12 0h10" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path className="zd-lobby-scan" d="M5 18h38" stroke="#a7f3d0" strokeWidth="1.5" />
+        </svg>
+        <h1 className="text-5xl font-black text-emerald-100 tracking-tight">ZERO DAY</h1>
+      </div>
+      <p className="zd-lobby-tagline inline-block font-mono text-emerald-300/85 text-sm">
+        <span className="font-mono text-emerald-400" aria-hidden="true">&gt; </span>
+        Patch the system. Trust no one.
+      </p>
+    </header>
+  );
+}
 
 interface Props {
   snapshot: Snapshot;
@@ -215,6 +237,8 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
           </div>
         </div>
       )}
+
+      <Footer />
 
       {showRules && (
         <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 overflow-y-auto" onClick={() => setShowRules(false)}>

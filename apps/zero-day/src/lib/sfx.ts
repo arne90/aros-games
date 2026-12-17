@@ -163,8 +163,9 @@ export function useGameSfx(snapshot: AudibleSnapshot | null) {
     if (g.patchCount > old.patchCount || g.exploitCount > old.exploitCount) playSfx('stamp');
     const revoked = g.deadIds.some((id) => !old.deadIds.includes(id));
     if (revoked) playSfx('revoke');
-    if (g.winner && !old.winner && you.role) {
-      const myTeam = you.role === 'white' ? 'white' : 'black';
+    const role = you.role ?? g.reveal?.find((player) => player.id === you.id)?.role;
+    if (g.winner && !old.winner && role) {
+      const myTeam = role === 'white' ? 'white' : 'black';
       playSfx(g.winner === myTeam ? 'win' : 'lose', revoked ? 440 : outcomeDelay ? outcomeDelay + 230 : 140);
     }
   }, [snapshot]);

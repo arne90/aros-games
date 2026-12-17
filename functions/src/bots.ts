@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto';
 /*
  * bots.ts — computer players. A bot decides only from what a human in
  * its seat could know: its role, its known allies, its own hand and checks,
@@ -13,6 +14,16 @@ import {
   ROOT_ELECTION_EXPLOITS,
 } from './rules';
 import { type MoveInput, type ActResult, type NameLookup, dispatch } from './engine';
+
+export function isBotDriven(seat: { is_bot: boolean; afk?: boolean }): boolean {
+  return seat.is_bot || seat.afk === true;
+}
+
+export const AFK_GRACE_MS = 5_000;
+
+export function botReady(seat: { is_bot: boolean; afk?: boolean; afk_marked_at: number }, now: number): boolean {
+  return seat.is_bot || (seat.afk === true && now - seat.afk_marked_at >= AFK_GRACE_MS);
+}
 
 export function actorsNeeded(state: State): string[] {
   switch (state.phase) {
@@ -45,7 +56,7 @@ function mindOf(state: State, me: string): Mind {
     scores.set(h.archId, (scores.get(h.archId) ?? 0) + (bad ? 2 : -1));
     scores.set(h.leadId, (scores.get(h.leadId) ?? 0) + (bad ? 1 : -0.5));
   }
-  const noise = new Map(state.order.map((id) => [id, Math.random() * 0.6]));
+  const noise = new Map(state.order.map((id) => [id, (randomInt(1_000_000) / 1_000_000) * 0.6]));
   return {
     me,
     // The Root without known allies plays like a cautious White Hat in public.
@@ -60,9 +71,9 @@ function mindOf(state: State, me: string): Mind {
   };
 }
 
-const chance = (p: number) => Math.random() < p;
+const chance = (p: number) => (randomInt(1_000_000) / 1_000_000) < p;
 const byLeastSus = (m: Mind) => (a: string, b: string) => m.sus(a) - m.sus(b);
-const pickRandom = <T,>(xs: T[]): T | undefined => xs[Math.floor(Math.random() * xs.length)];
+const pickRandom = <T,>(xs: T[]): T | undefined => xs.length ? xs[randomInt(xs.length)] : undefined;
 const rootOf = (state: State) => state.order.find((id) => state.roles[id] === 'root');
 
 // Fall back to an eligible seat if the strategy has no preferred target.
@@ -188,6 +199,7 @@ export function runBotStep(
   state: State,
   isBot: (id: string) => boolean,
   nameOf: NameLookup,
+  isAfkHuman: (id: string) => boolean = () => false,
 ): ActResult & { acted: number } {
   const due = actorsNeeded(state).filter(isBot);
   const actors = state.phase === 'vote' ? due : due.slice(0, 1);
@@ -198,6 +210,7 @@ export function runBotStep(
     if (!move) return { error: 'No eligible target for this bot move.', acted };
     const res = dispatch(state, id, move, nameOf);
     if (res.error) return { ...res, acted };
+    if (isAfkHuman(id) && !state.everAfk?.includes(id)) state.everAfk = [...(state.everAfk ?? []), id];
     remember(state, id);
     acted++;
   }

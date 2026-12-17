@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { useAuth } from '@aros-games/auth';
+import { useGameIdentity } from '@/lib/useGameIdentity';
 import { isGameApiConfigured } from '@/lib/gameApi';
-import { loadSession, saveSession, clearSession, loadWalletId, loadHandle, saveHandle } from '@/lib/session';
+import { loadSession, saveSession, clearSession, loadWalletId, loadHandle, saveHandle, readInvite, clearInvite, replaceGuestWallet } from '@/lib/session';
 import { callGame, callGameNoSession, callWallet, GameApiError } from '@/lib/api';
 import { Session, Snapshot, WalletData, Equip } from '@/lib/types';
 import { SoundToggle } from '@/components/SoundToggle';
@@ -10,7 +10,8 @@ import { AccountBar } from '@/components/AccountBar';
 import { ProfileForm } from '@/components/ProfileForm';
 import { HowToPlay } from '@/components/HowToPlay';
 import { GameTable } from '@/components/GameTable';
-import { Lobby } from '@/components/Lobby';
+import { Lobby, LobbyHeading } from '@/components/Lobby';
+import { Footer } from '@/components/Footer';
 import { Terminal, BookOpen, Coins, Shirt, Bot, LockKeyhole } from 'lucide-react';
 import { CACHE_TIERS, type CacheTier } from '@/lib/cosmetics';
 import { mergeEquip } from '@/lib/characters';
@@ -33,7 +34,7 @@ function isRoomUnavailable(error: unknown) {
 }
 
 export default function App() {
-  const { user } = useAuth();
+  const { user, loading: authLoading } = useGameIdentity();
   const [session, setSession] = useState<Session | null>(() => loadSession());
   const [screen, setScreen] = useState<Screen>(session ? 'room' : 'home');
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -45,7 +46,8 @@ export default function App() {
   const [latestEmote, setLatestEmote] = useState<EmoteEvent | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [profile, setProfile] = useState(() => ({ name: loadHandle() }));
-  const [wallet, setWallet] = useState<WalletData | null>(null);
+  const [walletState, setWalletState] = useState<{ key: string; data: WalletData } | null>(null);
+  const [noticeError, setNoticeError] = useState<string | null>(null);
   const [walletError, setWalletError] = useState(false);
   const [showWardrobe, setShowWardrobe] = useState(false);
   const [market, setMarket] = useState<MarketEntry | null>(null);
@@ -61,32 +63,45 @@ export default function App() {
   useGameSfx(snapshot);
 
   const walletId = loadWalletId(user?.uid);
+  const accountUid = user && !user.isAnonymous ? user.uid : null;
+  const walletKey = accountUid ? `account:${accountUid}` : walletId;
+  const wallet = walletState?.key === walletKey ? walletState.data : null;
+  const setWallet = (data: WalletData | null) => setWalletState(data ? { key: walletKey, data } : null);
+  const defaultName = wallet?.displayName || user?.displayName?.trim().split(/\s+/)[0] || profile.name;
   const roomError = connectionError ?? error;
 
-  // Use the shared account name only when there is no remembered handle.
-  useEffect(() => {
-    if (!user?.displayName) return;
-    setProfile((prev) => (prev.name ? prev : { name: user.displayName || '' }));
-  }, [user?.displayName]);
-
-  // Load the wallet on entry and after returning home, when a completed game may have awarded unlocks.
+  // Redeem only after auth is settled and before a room can be created with this wallet.
   const inRoom = screen === 'room';
   useEffect(() => {
-    if (inRoom) return;
+    if (inRoom || authLoading) return;
     if (!isGameApiConfigured) {
-      setWallet({ btc: 0, owned: [], equipped: mergeEquip(null),
-        caches: { leaked: 0, encrypted: 0, blackbox: 0, zeroday: 0 }, bytes: 0, pity: 0, history: [], cacheTiers: CACHE_TIERS });
+      setWalletState({ key: walletKey, data: { btc: 0, owned: [], equipped: mergeEquip(null),
+        caches: { leaked: 0, encrypted: 0, blackbox: 0, zeroday: 0 }, bytes: 0, pity: 0, history: [], cacheTiers: CACHE_TIERS } });
       return;
     }
     let cancelled = false;
-    callWallet(walletId, 'wallet')
-      .then((data) => { if (!cancelled) { setWallet(data); setWalletError(false); } })
-      .catch(() => {
-        // Keep the last good wallet. Never substitute an empty one: equipping from it would overwrite the saved look.
-        if (!cancelled) setWalletError(true);
-      });
+    setWalletError(false);
+    async function load() {
+      const ref = accountUid ? readInvite() : null;
+      try {
+        const data = ref
+          ? await callWallet(walletId, 'redeem_invite', { ref }, accountUid)
+          : await callWallet(walletId, 'wallet', {}, accountUid);
+        if (ref) clearInvite(ref);
+        if (!cancelled) setWalletState({ key: walletKey, data });
+      } catch (e) {
+        if (cancelled) return;
+        if (!accountUid && e instanceof GameApiError && e.status === 409) {
+          replaceGuestWallet(user?.uid, walletId);
+          setWalletRetry((n) => n + 1);
+        } else {
+          setWalletError(true);
+        }
+      }
+    }
+    void load();
     return () => { cancelled = true; };
-  }, [walletId, inRoom, walletRetry]);
+  }, [walletId, walletKey, accountUid, user?.uid, inRoom, authLoading, walletRetry]);
 
   const applySnapshot = useCallback((s: Session, snap: Snapshot & Record<string, unknown>, sequence: number) => {
     if (currentSession.current !== s || sequence < appliedSequence.current) return;
@@ -157,7 +172,7 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
-      const res = await callGameNoSession('create', { ...p, walletId });
+      const res = await callGameNoSession('create', { ...p, walletId }, accountUid);
       const s: Session = { token: res.token, playerId: res.playerId, code: res.code };
       if (practice) {
         try {
@@ -192,7 +207,7 @@ export default function App() {
     setBusy(true);
     setError(null);
     try {
-      const res = await callGameNoSession('join', { ...p, code: joinCode.trim().toUpperCase(), walletId });
+      const res = await callGameNoSession('join', { ...p, code: joinCode.trim().toUpperCase(), walletId }, accountUid);
       const s: Session = { token: res.token, playerId: res.playerId, code: res.code };
       enterRoom(s, p.name);
     } catch (e) {
@@ -286,43 +301,81 @@ export default function App() {
   }
 
   async function handleKick(playerId: string) {
-    if (!session) return;
+    if (!session || busy) return;
+    setBusy(true);
+    setError(null);
     try {
       await callGame(session, 'kick', { playerId });
       await refresh(session);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not remove that player.');
+      setError(e instanceof Error ? e.message : 'Could not update that seat.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleBack() {
+    if (!session || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      applySnapshot(session, await callGame(session, 'back'), ++requestSequence.current);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not take back your seat.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleProfile(displayName: string) {
+    setWallet(await callWallet(walletId, 'profile', { displayName }, accountUid));
+  }
+
+  async function handleGrant() {
+    setWallet(await callWallet(walletId, 'grant', { amount: 10_000 }, accountUid));
+  }
+
+  async function handleGift(toUid: string, amount: number) {
+    setWallet(await callWallet(walletId, 'gift', { toUid, amount }, accountUid));
+  }
+
+  async function dismissNotice(id: string) {
+    setNoticeError(null);
+    try {
+      setWallet(await callWallet(walletId, 'ack_notices', { ids: [id] }, accountUid));
+    } catch (e) {
+      setNoticeError(e instanceof Error ? e.message : 'Could not dismiss this notice.');
     }
   }
 
   async function handleBuy(itemId: string): Promise<void> {
-    const w = await callWallet(walletId, 'buy', { itemId });
+    const w = await callWallet(walletId, 'buy', { itemId }, accountUid);
     setWallet(w);
   }
 
   async function handleCraft(itemId: string): Promise<void> {
-    setWallet(await callWallet(walletId, 'craft', { itemId }));
+    setWallet(await callWallet(walletId, 'craft', { itemId }, accountUid));
   }
 
   async function handleBuyCache(tier: CacheTier): Promise<void> {
-    setWallet(await callWallet(walletId, 'buy_cache', { tier }));
+    setWallet(await callWallet(walletId, 'buy_cache', { tier }, accountUid));
   }
 
   async function handleOpenCache(tier: CacheTier) {
-    const result = await callWallet(walletId, 'open_cache', { tier });
+    const result = await callWallet(walletId, 'open_cache', { tier }, accountUid);
     setWallet(result.wallet);
     return result.drop;
   }
 
   async function handleEquipChange(equip: Equip): Promise<void> {
-    const w = await callWallet(walletId, 'equip', { equip });
+    const w = await callWallet(walletId, 'equip', { equip }, accountUid);
     setWallet(w);
   }
 
-  // The host's device paces bot turns so humans can follow what each bot did.
+  // The host (or another seated player if the host disconnects) paces bot turns.
   const g = snapshot?.game;
   const botKey = g ? `${g.phase}|${g.votedCount}|${g.presidentId}|${g.chancellorId}|${g.log[g.log.length - 1]}|${g.patchCount}|${g.exploitCount}` : '';
-  const drivesBots = !!session && !!snapshot?.you.isHost && snapshot.status === 'playing' && !!g?.botTurn;
+  const drivesBots = !!session && snapshot?.status === 'playing' && Boolean(g?.canDriveBots ?? snapshot.you.isHost) && !!g?.botTurn;
   useEffect(() => {
     if (!drivesBots || !session) return;
     const delay = g?.phase === 'vote' ? 1100 : 1700;
@@ -342,34 +395,38 @@ export default function App() {
       <div className="min-h-screen bg-[#05140c] flex flex-col items-center justify-center p-4 gap-6">
         {screen === 'home' ? (
           <div className="w-full max-w-md text-center space-y-6">
-            <div>
-              <div className="inline-flex items-center gap-3 mb-3">
-                <Terminal className="w-10 h-10 text-emerald-400" />
-                <h1 className="text-5xl font-black text-emerald-100 tracking-tight">ZERO DAY</h1>
-              </div>
-              <p className="text-emerald-500/80 text-sm">
-                A hidden-identity game of patches, exploits, and betrayal.
-              </p>
-            </div>
-            <AccountBar />
+            <LobbyHeading />
+            <AccountBar wallet={wallet} onSaveName={handleProfile} />
+            {walletError && <p role="status" className="text-sm text-red-300">Could not refresh your wallet. <button className="underline" onClick={() => setWalletRetry((n) => n + 1)}>Retry</button></p>}
+            {wallet?.pendingNotices?.length ? (
+              <aside className="space-y-2 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 text-left text-sm text-amber-100" aria-label="Invite rewards">
+                {wallet.pendingNotices.map((notice) => (
+                  <div key={notice.id} className="flex items-center justify-between gap-2">
+                    <p role="status">{notice.name} finished their first game. You earned <strong>+{notice.amount} BTC</strong>!</p>
+                    <button className="shrink-0 underline" onClick={() => void dismissNotice(notice.id)}>Dismiss</button>
+                  </div>
+                ))}
+                {noticeError && <p role="alert" className="text-red-300">{noticeError}</p>}
+              </aside>
+            ) : null}
             <div className="space-y-3">
               <button
                 onClick={() => { setPractice(false); setScreen('create'); }}
-                disabled={!isGameApiConfigured}
+                disabled={!isGameApiConfigured || authLoading}
                 className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-xl px-4 py-4 text-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Create a room
               </button>
               <button
                 onClick={() => setScreen('join')}
-                disabled={!isGameApiConfigured}
+                disabled={!isGameApiConfigured || authLoading}
                 className="w-full border border-emerald-800 text-emerald-100 hover:bg-emerald-950 font-semibold rounded-xl px-4 py-4 text-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Join a room
               </button>
               <button
                 onClick={() => { setPractice(true); setScreen('create'); }}
-                disabled={!isGameApiConfigured}
+                disabled={!isGameApiConfigured || authLoading}
                 className="group w-full flex items-center justify-center gap-2 border border-sky-500/30 bg-sky-500/5 text-sky-100 hover:bg-sky-500/15 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Bot className="w-4 h-4 text-sky-300 group-hover:scale-110 transition-transform" />
@@ -377,7 +434,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => setShowWardrobe(true)}
-                disabled={!isGameApiConfigured}
+                disabled={!isGameApiConfigured || authLoading}
                 className="w-full flex items-center justify-center gap-2 border border-slate-700 text-slate-200 hover:bg-slate-900 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Shirt className="w-4 h-4" />
@@ -385,7 +442,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => setMarket('browse')}
-                disabled={!isGameApiConfigured}
+                disabled={!isGameApiConfigured || authLoading}
                 className="w-full flex items-center justify-center gap-2 border border-violet-500/40 bg-violet-500/10 text-violet-100 hover:bg-violet-500/20 font-semibold rounded-xl px-4 py-3 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <LockKeyhole className="w-4 h-4 text-violet-300" />
@@ -419,14 +476,15 @@ export default function App() {
               </p>
             )}
             <ProfileForm
-              initialName={profile.name}
+              key={`${walletKey}:${wallet?.displayName ?? ''}`}
+              initialName={defaultName}
               initialEquip={wallet?.equipped ?? (walletError ? mergeEquip(null) : undefined)}
               mode={screen === 'create' ? 'create' : 'join'}
               joinCode={joinCode}
               onJoinCodeChange={setJoinCode}
               onSubmit={screen === 'create' ? handleCreate : handleJoin}
               onOpenWardrobe={() => setShowWardrobe(true)}
-              busy={busy}
+              busy={busy || authLoading}
               error={error}
             />
             <button
@@ -437,6 +495,8 @@ export default function App() {
             </button>
           </div>
         )}
+
+        {screen === 'home' && <Footer />}
 
         {showRules && (
           <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50" onClick={() => setShowRules(false)}>
@@ -450,7 +510,7 @@ export default function App() {
           <ChunkErrorBoundary onClose={() => setMarket(null)}>
             <Suspense fallback={<div role="status" className="fixed inset-0 z-50 grid place-items-center bg-black/80 text-emerald-300">Connecting to Black Market…</div>}>
               <BlackMarket wallet={wallet} equip={mergeEquip(wallet.equipped)} initialTier={market === 'encrypted' ? market : undefined}
-                onBuyCache={handleBuyCache} onOpenCache={handleOpenCache} onEquipChange={handleEquipChange} onClose={() => setMarket(null)} />
+                onBuyCache={handleBuyCache} onOpenCache={handleOpenCache} onEquipChange={handleEquipChange} onGrant={handleGrant} onGift={handleGift} onClose={() => setMarket(null)} />
             </Suspense>
           </ChunkErrorBoundary>
         ) : (
@@ -533,6 +593,8 @@ export default function App() {
       snapshot={snapshot}
       onMove={handleMove}
       onEmote={handleEmote}
+      onMarkAfk={handleKick}
+      onBack={handleBack}
       onPlayAgain={handlePlayAgain}
       onLeave={handleLeave}
       busy={busy}
