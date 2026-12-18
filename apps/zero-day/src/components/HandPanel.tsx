@@ -41,10 +41,10 @@ export function HandPanel({ snapshot, onDiscard, onEnact, onVeto, busy }: {
   return (
     <>
       {hand.length > 0 && (
-        <div className={`${t.panel} border rounded-2xl p-4`}>
-          <div className={`text-sm font-semibold ${t.text} mb-3 flex items-center gap-2`}>
+        <div className={`${t.panel} border rounded-xl p-2`}>
+          <div className={`text-xs font-semibold ${t.text} mb-1.5 flex items-center gap-2`}>
             {isDiscard ? <Crown className="w-4 h-4 text-amber-300" /> : <Hammer className="w-4 h-4 text-sky-300" />}
-            {isDiscard ? 'Your hand — pick one to BURY' : 'Your hand — pick one to ENACT'}
+            {isDiscard ? 'Pick one to BURY' : 'Pick one to ENACT'}
           </div>
           <div key={handKey} className="relative flex gap-2 sm:gap-3 justify-center">
             {hand.map((side, i) => (
@@ -64,7 +64,7 @@ export function HandPanel({ snapshot, onDiscard, onEnact, onVeto, busy }: {
             <button
               onClick={onVeto}
               disabled={busy}
-              className={`mt-4 w-full border ${t.panelBorder} rounded-xl px-4 py-2.5 text-sm font-semibold ${t.text} hover:bg-white/5 disabled:opacity-40`}
+              className={`mt-2 w-full border ${t.panelBorder} rounded-lg px-3 py-2 text-sm font-semibold ${t.text} hover:bg-white/5 disabled:opacity-40`}
             >
               Propose veto — scrap the whole hand
             </button>

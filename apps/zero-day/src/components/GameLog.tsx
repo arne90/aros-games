@@ -15,12 +15,12 @@ export function GameLog({ snapshot }: { snapshot: Snapshot }) {
     if (el) el.scrollTop = el.scrollHeight;
   }, [logKey]);
   return (
-    <div className={`${t.panel} border rounded-2xl p-4`}>
-      <div className={`flex items-center gap-2 text-xs uppercase tracking-widest ${t.textDim} mb-2`}>
+    <div className={`${t.panel} border rounded-xl px-3 py-2`}>
+      <div className={`flex items-center gap-2 text-xs uppercase tracking-widest ${t.textDim} mb-1`}>
         <Terminal className="w-3.5 h-3.5" />
         Mainframe log
       </div>
-      <div ref={scrollRef} className={`space-y-1 text-xs font-mono leading-relaxed max-h-48 overflow-y-auto`}>
+      <div ref={scrollRef} tabIndex={0} role="region" aria-label="Mainframe log entries" className={`h-[140px] space-y-0.5 text-xs font-mono leading-snug overflow-y-auto overscroll-contain`}>
         {g.log.map((line, i) => {
           const story = narratorLine(line, g.narration);
           return story !== null ? (
