@@ -1,11 +1,23 @@
-import { useState } from 'react';
-import { Terminal, ShieldAlert, Vote, LayoutGrid, Check, EyeOff } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Terminal, ShieldAlert, Vote, LayoutGrid, Check, EyeOff, X } from 'lucide-react';
 import { THEMES } from '@/lib/themes';
 
 interface Props {
   theme: string;
   onThemeChange: (t: string) => void;
   canChangeTheme: boolean;
+  onClose: () => void;
+}
+
+/** Stop the page behind a modal from scrolling, restoring the previous value on close. */
+function useBodyScrollLock() {
+  useEffect(() => {
+    const { body, documentElement: html } = document;
+    const prev = { body: body.style.overflow, html: html.style.overflow };
+    body.style.overflow = 'hidden';
+    html.style.overflow = 'hidden';
+    return () => { body.style.overflow = prev.body; html.style.overflow = prev.html; };
+  }, []);
 }
 
 const TABS = [
@@ -24,16 +36,41 @@ function Zap({ className }: { className?: string }) {
   );
 }
 
-export function HowToPlay({ theme, onThemeChange, canChangeTheme }: Props) {
+/** The full-screen rules modal: owns its backdrop, scroll lock, Escape and close button. */
+export function HowToPlay({ theme, onThemeChange, canChangeTheme, onClose }: Props) {
   const [tab, setTab] = useState('goal');
   const t = THEMES[theme] ?? THEMES.terminal;
+  const closeRef = useRef<HTMLButtonElement>(null);
+  useBodyScrollLock();
+  useEffect(() => {
+    // Return focus to whatever opened the rules once they close.
+    const opener = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    return () => opener?.focus?.();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   return (
-    <div className={`${t.panel} border rounded-2xl p-6 max-w-2xl w-full max-h-[90vh] overflow-y-auto`}>
-      <div className="flex items-center gap-3 mb-4">
-        <Terminal className={`w-6 h-6 ${t.accent}`} />
-        <h2 className={`text-2xl font-bold ${t.text}`}>How to Play Zero Day</h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center sm:p-4" onClick={onClose}>
+    <div
+      role="dialog" aria-modal="true" aria-labelledby="zd-rules-title"
+      onClick={(e) => e.stopPropagation()}
+      className={`${t.panel} relative flex w-full max-w-2xl flex-col border rounded-t-2xl sm:rounded-2xl max-h-[92vh] max-h-[92dvh] sm:max-h-[90vh]`}
+    >
+      {/* The header stays put while the rules scroll, so the close button is always in reach. */}
+      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-5 py-3 sm:px-6 sm:py-4">
+        <Terminal className={`w-6 h-6 shrink-0 ${t.accent}`} />
+        <h2 id="zd-rules-title" className={`min-w-0 flex-1 text-xl sm:text-2xl font-bold ${t.text}`}>How to Play Zero Day</h2>
+        <button ref={closeRef} type="button" onClick={onClose} aria-label="Close how to play"
+          className={`-mr-1 grid size-11 shrink-0 place-items-center rounded-xl border border-white/15 ${t.text} hover:bg-white/10`}>
+          <X className="h-5 w-5" />
+        </button>
       </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 sm:pb-6">
 
       <div className="flex gap-2 mb-5 flex-wrap">
         {TABS.map((tabDef) => (
@@ -154,6 +191,8 @@ export function HowToPlay({ theme, onThemeChange, canChangeTheme }: Props) {
           </div>
         </div>
       )}
+      </div>
+    </div>
     </div>
   );
 }

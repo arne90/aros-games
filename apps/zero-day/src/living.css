@@ -42,7 +42,7 @@
     .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes { transform: translateX(4px); }
   }
 
-  .zd-live-portrait[data-live] :is([data-layer='face'], [data-layer='face-marks'], [data-layer='hair'], [data-layer='eyewear'], [data-layer='headgear'], [data-layer='neck']) {
+  .zd-live-portrait[data-live] :is([data-layer='face'], [data-layer='face-marks'], [data-layer='hair'], [data-layer='covering'], [data-layer='eyewear'], [data-layer='headgear'], [data-layer='neck']) {
     animation: zd-portrait-head-breathe 4s ease-in-out var(--zd-breath-delay) infinite;
   }
 

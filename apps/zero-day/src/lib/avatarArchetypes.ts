@@ -206,11 +206,3 @@ export const BACKDROPS: Record<string, string> = {
     + Array.from({ length: 70 }, (_, i) => `<rect y="${i * 4}" width="280" height="1.6" fill="#000" opacity="0.28"/>`).join('')
     + `<text x="16" y="36" ${mono} font-size="14" fill="#34d399aa">&gt; login: root_</text>`,
 };
-
-// These hats cannot be layered on top of a hairstyle that's already a head covering.
-const HAIR_COVERINGS = new Set(['hijab', 'turban']);
-const COVERING_HATS = new Set(['beanie', 'cap', 'bandana', 'hardhat', 'propeller', 'fedora', 'wizard', 'catears', 'tinfoil', 'winterhat1', 'winterhat2', 'winterhat3', 'winterhat4', 'beret', 'buckethat', 'gogglecap']);
-
-export function isHeadgearHidden(hair: string, head: string): boolean {
-  return HAIR_COVERINGS.has(hair) && COVERING_HATS.has(head);
-}

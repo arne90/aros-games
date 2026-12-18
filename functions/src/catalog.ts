@@ -143,8 +143,6 @@ export const CATALOG: Item[] = [
   it('hair', 'locs', 'Long Locs', 0),
   it('hair', 'dread', 'Twists', 20),
   it('hair', 'flowers', 'Flower Crown', 25),
-  it('hair', 'hijab', 'Hijab', 0),
-  it('hair', 'turban', 'Turban', 0),
   it('hair', 'mohawk', 'Mohawk', 25),
   // hair (Phase 2): avataaars tops
   it('hair', 'shavedsides', 'Shaved Sides', 15),
@@ -152,6 +150,8 @@ export const CATALOG: Item[] = [
   it('hair', 'dreads2', 'Thick Dreads', 20),
   // headgear
   it('head', 'none', 'Bare Head', 0),
+  it('head', 'hijab', 'Hijab', 0),
+  it('head', 'turban', 'Turban', 0),
   it('head', 'beanie', 'Beanie', 15),
   it('head', 'cap', 'Cap', 15),
   it('head', 'bandana', 'Bandana', 20),
@@ -421,6 +421,22 @@ export const LAYER_DEFAULTS: Record<Layer, string> = {
   frame: 'none', title: 'none', glow: 'none', backdrop: 'none',
 };
 
+const LEGACY_HAIR_HEADWEAR = new Set(['hijab', 'turban']);
+
+/**
+ * Legacy-only migration: hijab and turban used to live in the hair layer. Moves
+ * them to head (overriding any old head) and resets hair to its default. Does
+ * not mutate the input and does no ownership filtering.
+ */
+export function normalizeLegacyEquip(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const src = raw as Record<string, unknown>;
+  if (typeof src.hair === 'string' && LEGACY_HAIR_HEADWEAR.has(src.hair)) {
+    return { ...src, head: src.hair, hair: LAYER_DEFAULTS.hair };
+  }
+  return { ...src };
+}
+
 /**
  * Validate an Equip blob: every layer falls back to its default unless the
  * item exists in that layer and is owned or free; option fields are kept only
@@ -429,7 +445,7 @@ export const LAYER_DEFAULTS: Record<Layer, string> = {
 export function sanitizeEquip(raw: unknown, owned: Set<string>): Record<string, string> {
   const out: Record<string, string> = {};
   if (!raw || typeof raw !== 'object') return out;
-  const src = raw as Record<string, unknown>;
+  const src = normalizeLegacyEquip(raw);
   for (const layer of LAYERS) {
     const val = src[layer];
     if (typeof val === 'string' && SHOP[layer].includes(val) && (owned.has(val) || FREE_ITEMS.has(val))) {

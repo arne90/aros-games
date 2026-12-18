@@ -1,6 +1,5 @@
 import { CATALOG, OPTION_FIELDS, getItem, type Item, type Layer } from '@catalog';
 import type { Equip } from './types';
-import { isHeadgearHidden } from './avatarArchetypes';
 
 export * from '@catalog';
 
@@ -38,14 +37,9 @@ export function randomizeLook(equip: Equip, owned: ReadonlySet<string>, scope: R
   }
   const next = { ...equip };
   for (const [layer, items] of availableByLayer) {
-    if (layer === 'head') continue;
-    const candidates = layer === 'hair' && !inScope('head')
-      ? items.filter((id) => !isHeadgearHidden(id, equip.head)) : items;
-    const choice = pick(candidates);
+    const choice = pick(items);
     if (choice !== undefined) next[layer] = choice;
   }
-  const headgear = availableByLayer.get('head');
-  if (headgear) next.head = pick(headgear.filter((id) => !isHeadgearHidden(next.hair, id))) ?? next.head;
   for (const field of Object.keys(OPTION_FIELDS) as (keyof typeof OPTION_FIELDS)[]) {
     if (!inScope(field)) continue;
     const values: string[] = OPTION_FIELDS[field];

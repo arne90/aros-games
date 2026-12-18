@@ -92,6 +92,24 @@ check('sanitizeEquip rejects unowned paid and unlock-only items', () => {
   assert.equal(owned[paid.layer], paid.id);
 });
 
+check('sanitizeEquip migrates legacy coverings and keeps the chosen hair under new headwear', () => {
+  for (const id of ['hijab', 'turban']) {
+    assert.equal(catalog.getItem(id).layer, 'head');
+    assert.equal(catalog.getItem(id).price, 0);
+    const legacy = Object.freeze({ hair: id, head: 'cap', hairTint: 'red' });
+    const migrated = catalog.sanitizeEquip(legacy, new Set(['cap']));
+    assert.equal(migrated.head, id);
+    assert.equal(migrated.hair, 'short');
+    assert.equal(migrated.hairTint, 'red');
+    assert.deepEqual(catalog.sanitizeEquip(migrated, new Set()), migrated);
+    for (const hair of catalog.itemsByLayer('hair')) {
+      const modern = catalog.sanitizeEquip({ hair: hair.id, head: id }, new Set([hair.id]));
+      assert.equal(modern.head, id);
+      assert.equal(modern.hair, hair.id);
+    }
+  }
+});
+
 check('every table size clamps its bonus and deals exactly one Root and a White Hat majority', () => {
   const limits = { 5: [0, 0], 6: [0, 0], 7: [-1, 0], 8: [-1, 0], 9: [-1, 0], 10: [-1, 0] };
   const baseBlack = { 5: 1, 6: 1, 7: 2, 8: 2, 9: 3, 10: 3 };
