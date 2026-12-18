@@ -871,9 +871,12 @@ async function handleAction(
       await db.runTransaction(async (tx) => {
         const data = (await tx.get(roomRef)).data();
         if (!data) throw new RequestError('Room not found.', 404);
-        if (data.status !== 'lobby') {
+        if (data.status === 'playing') {
           const state = (await tx.get(db.collection('zd_games').doc(roomId))).get('state') as State | undefined;
-          if (!state || !alivePlayers(state).includes(me.id)) throw new RequestError('Locked-out players cannot send emotes.', 403);
+          // Silence only matters while the game is live; after game over everyone can react.
+          if (state && state.phase !== 'game_over' && !alivePlayers(state).includes(me.id)) {
+            throw new RequestError('Locked-out players cannot send emotes.', 403);
+          }
         }
         tx.update(roomRef, { latestEmote });
       });

@@ -742,7 +742,7 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     outfit,
     neck: e.outfit === 'turtleneck' ? '' : NECK_SHADOW,
     face,
-    'face-marks': ageOverlay(Number(e.age ?? 0)) + faceMarkOverlay(e.faceMark, colors.skin) + blushOverlay(makeup)
+    'face-marks': ageOverlay(Math.min(4, Math.max(0, Number(e.age) || 0))) + faceMarkOverlay(e.faceMark, colors.skin) + blushOverlay(makeup)
       + translated(84, 90, tear) + earringsOverlay(e.earrings ?? 'none'),
     hair,
     eyewear: translated(70, 42, parts.get('translate(62 42)') ?? '') + eyewearOverlay(e.eyes),
