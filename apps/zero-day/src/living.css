@@ -5,8 +5,8 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* A blink is a hard swap between the open artwork and the untinted lids. Easing
-     would cross-fade them, letting the squashed coloured iris show over the lids. */
+  /* Hard-swap the whole open eye (including the sclera) for the untinted lid.
+     Both groups use the same timing, so no open-eye artwork peeks through. */
   .zd-live-portrait[data-live] .zd-blink {
     animation: var(--zd-blink-name) var(--zd-blink-period) step-end var(--zd-blink-delay) infinite;
   }
@@ -15,7 +15,6 @@
   .zd-blink-lids {
     --zd-blink-rest-opacity: 0;
     --zd-blink-closed-opacity: 1;
-    --zd-blink-closed-transform: none;
   }
 
   .zd-live-portrait[data-live] .zd-eyes {
@@ -59,14 +58,14 @@
 }
 
 @keyframes zd-portrait-blink {
-  0%, 46%, 48.4%, 100% { transform: none; opacity: var(--zd-blink-rest-opacity, 1); }
-  47.2% { transform: var(--zd-blink-closed-transform, scaleY(0.1)); opacity: var(--zd-blink-closed-opacity, 0); }
+  0%, 46%, 48.4%, 100% { opacity: var(--zd-blink-rest-opacity, 1); }
+  47.2% { opacity: var(--zd-blink-closed-opacity, 0); }
 }
 
 /* A two-cycle pattern: an ordinary blink and a later pair of quick blinks. */
 @keyframes zd-portrait-double-blink {
-  0%, 23%, 24.2%, 73%, 74.2%, 75.1%, 76.3%, 100% { transform: none; opacity: var(--zd-blink-rest-opacity, 1); }
-  23.6%, 73.6%, 75.7% { transform: var(--zd-blink-closed-transform, scaleY(0.1)); opacity: var(--zd-blink-closed-opacity, 0); }
+  0%, 23%, 24.2%, 73%, 74.2%, 75.1%, 76.3%, 100% { opacity: var(--zd-blink-rest-opacity, 1); }
+  23.6%, 73.6%, 75.7% { opacity: var(--zd-blink-closed-opacity, 0); }
 }
 
 @keyframes zd-portrait-glance {
