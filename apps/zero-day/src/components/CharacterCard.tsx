@@ -1,5 +1,4 @@
-import type { CSSProperties } from 'react';
-import { AVATAR_RADIUS, CharacterAvatar, mergeEquip, type CharacterMood } from '@/lib/characters';
+import { CharacterAvatar, mergeEquip, type CharacterMood } from '@/lib/characters';
 import { itemFor } from '@/lib/cosmetics';
 import type { Equip } from '@/lib/types';
 import '@/cosmetics.css';
@@ -14,21 +13,13 @@ export function CharacterCard({ equip, size = 64, animate = false, className, li
   mood?: CharacterMood;
 }) {
   const look = mergeEquip(equip);
-  const frame = itemFor('frame', look.frame);
-  const glow = itemFor('glow', look.glow);
-  const backdrop = itemFor('backdrop', look.backdrop);
 
   return (
     <span
       className={`zd-cosmetic-card relative isolate block shrink-0 ${animate && !live ? 'zd-avatar-bob' : ''} ${className ?? ''}`}
-      style={{ width: size, height: size, '--zd-portrait-radius': AVATAR_RADIUS } as CSSProperties}
-      data-frame={frame?.id}
-      data-glow={glow?.id}
+      style={{ width: size, height: size }}
     >
-      <CharacterAvatar equip={look} size={size} live={live} mood={mood} className="block !w-full !h-full" />
-      {animate && backdrop?.animated && <span className="zd-cosmetic-rain" aria-hidden="true" />}
-      <span className={`zd-cosmetic-frame ${animate && frame?.animated ? 'zd-cosmetic-glitch' : ''}`} aria-hidden="true" />
-      <span className={`zd-cosmetic-glow ${animate && glow?.animated ? 'zd-cosmetic-pulse' : ''}`} aria-hidden="true" />
+      <CharacterAvatar equip={look} size={size} live={live} animate={animate} mood={mood} className="block !w-full !h-full" />
     </span>
   );
 }

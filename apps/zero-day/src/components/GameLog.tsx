@@ -1,7 +1,8 @@
 import { Snapshot } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
 import { useEffect, useRef } from 'react';
-import { Terminal } from 'lucide-react';
+import { Terminal, ScrollText } from 'lucide-react';
+import { narratorLine } from './TableFlair';
 
 export function GameLog({ snapshot }: { snapshot: Snapshot }) {
   const t = themeOrDefault(snapshot.theme);
@@ -20,11 +21,19 @@ export function GameLog({ snapshot }: { snapshot: Snapshot }) {
         Mainframe log
       </div>
       <div ref={scrollRef} className={`space-y-1 text-xs font-mono leading-relaxed max-h-48 overflow-y-auto`}>
-        {g.log.map((line, i) => (
-          <div key={i} className={t.textDim}>
-            <span className={t.accent}>&gt;</span> {line}
-          </div>
-        ))}
+        {g.log.map((line, i) => {
+          const story = narratorLine(line, g.narration);
+          return story !== null ? (
+            <div key={i} className="flex items-start gap-1.5 text-violet-200/90">
+              <ScrollText className="mt-0.5 h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
+              <span><span className="font-bold uppercase tracking-wide text-violet-300">Narrator:</span> <em>{story}</em></span>
+            </div>
+          ) : (
+            <div key={i} className={t.textDim}>
+              <span className={t.accent}>&gt;</span> {line}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

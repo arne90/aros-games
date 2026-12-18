@@ -26,7 +26,7 @@ export interface Equip {
   pattern?: string;
   faceMark?: string;
   clothingGraphic?: string;
-  // Flair layers: backdrop is drawn inside the avatar SVG, the rest by CharacterCard.
+  // Title is rendered separately from the other portrait flair.
   frame?: string;
   title?: string;
   glow?: string;
@@ -131,9 +131,6 @@ export const EYE_COLORS: Record<string, string> = {
   cyberRed: '#ff3859',
 };
 
-/** Avatars clip themselves to a rounded square; overlays (frames, glow) use this radius to match. */
-export const AVATAR_RADIUS = '17.14%';
-
 export interface CharacterDef {
   id: string;
   name: string;
@@ -217,11 +214,12 @@ const EXPRESSIONS = {
 
 export type CharacterMood = keyof typeof EXPRESSIONS;
 
-function LivePortrait({ svg, label, size, className, mood }: {
+function LivePortrait({ svg, label, size, className, live, mood }: {
   svg: string;
   label: string;
   size: number;
   className: string;
+  live: boolean;
   mood?: CharacterMood;
 }) {
   const id = useId();
@@ -247,6 +245,7 @@ function LivePortrait({ svg, label, size, className, mood }: {
       role="img"
       aria-label={label}
       className={`zd-live-portrait block ${className}`}
+      data-live={live || undefined}
       data-mood={mood}
       style={{ width: size, height: size, ...timing } as CSSProperties}
       dangerouslySetInnerHTML={markup}
@@ -254,15 +253,16 @@ function LivePortrait({ svg, label, size, className, mood }: {
   );
 }
 
-export function CharacterAvatar({ equip, size = 64, className, live = false, mood }: {
+export function CharacterAvatar({ equip, size = 64, className, live = false, animate = false, mood }: {
   equip: Equip;
   size?: number;
   className?: string;
   live?: boolean;
+  animate?: boolean;
   mood?: CharacterMood;
 }) {
   const e = { ...mergeEquip(equip), ...(live && mood ? EXPRESSIONS[mood] : undefined) };
-  const key = JSON.stringify([e.base, e.skin, e.hair, e.head, e.eyes, e.outfit, e.held, e.hairTint, e.outfitTint, e.beard, e.beardTint, e.eyeShape, e.brows, e.mouth, e.makeup, e.earrings, e.age, e.body, e.eyeColor, e.eyeColorLeft, e.eyeColorRight, e.pattern, e.faceMark, e.clothingGraphic, e.backdrop]);
+  const key = JSON.stringify([e.base, e.skin, e.hair, e.head, e.eyes, e.outfit, e.held, e.hairTint, e.outfitTint, e.beard, e.beardTint, e.eyeShape, e.brows, e.mouth, e.makeup, e.earrings, e.age, e.body, e.eyeColor, e.eyeColorLeft, e.eyeColorRight, e.pattern, e.faceMark, e.clothingGraphic, e.backdrop, e.glow, e.frame]);
   const svg = useMemo(() => buildAvatarSvg(e, {
     skin: SKINS[e.skin] ?? SKINS.tone2,
     hair: HAIR_COLORS[e.hairTint ?? 'black'] ?? HAIR_COLORS.black,
@@ -272,12 +272,13 @@ export function CharacterAvatar({ equip, size = 64, className, live = false, moo
       ? [EYE_COLORS[e.eyeColorLeft ?? ''] ?? EYE_COLORS.cyan, EYE_COLORS[e.eyeColorRight ?? ''] ?? EYE_COLORS.amber]
       : EYE_COLORS[e.eyeColor ?? ''],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }), [key]);
-  const src = useMemo(() => live ? undefined : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, [live, svg]);
+  }, animate), [key, animate]);
+  const inline = live || animate;
+  const src = useMemo(() => inline ? undefined : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, [inline, svg]);
   const label = `${BASES.find((b) => b.id === e.base)?.name ?? 'Developer'} character`;
   const portraitClass = `shrink-0 select-none drop-shadow-[0_4px_4px_rgba(0,0,0,0.3)] ${className ?? ''}`;
 
-  if (live) return <LivePortrait svg={svg} label={label} size={size} className={portraitClass} mood={mood} />;
+  if (inline) return <LivePortrait svg={svg} label={label} size={size} className={portraitClass} live={live} mood={mood} />;
 
   return (
     <img

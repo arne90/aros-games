@@ -3,7 +3,8 @@ import { motion, useReducedMotion } from 'motion/react';
 import { playSfx } from '@/lib/sfx';
 import { Snapshot, RoleKind } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
-import { ShieldCheck, Bug, Eye } from 'lucide-react';
+import { ShieldCheck, Bug, Eye, ScrollText } from 'lucide-react';
+import { StoryTypewriter } from './TableFlair';
 
 const ROLE_INFO: Record<RoleKind, { title: string; team: 'white' | 'black'; blurb: string }> = {
   white: {
@@ -116,6 +117,14 @@ export function RoleReveal({ snapshot }: { snapshot: Snapshot }) {
   return (
     <div className="fixed inset-0 z-50 bg-black/95 overflow-y-auto flex items-center justify-center p-4">
       <div className={`${t.panel} border rounded-3xl p-6 sm:p-8 max-w-sm w-full text-center max-h-full overflow-y-auto`}>
+        {snapshot.game?.story && (
+          <div className="mb-5 rounded-xl border border-violet-400/30 bg-violet-500/10 p-3 text-left text-violet-100">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-violet-300">
+              <ScrollText className="h-3.5 w-3.5" aria-hidden="true" /> Narrator
+            </div>
+            <StoryTypewriter text={snapshot.game.story} />
+          </div>
+        )}
         <div className={`text-lg font-semibold ${t.text} mb-2`}>Your secret role</div>
         <p className={`text-sm ${t.textDim} mb-5`}>
           {revealed ? 'Keep your role hidden.' : 'Make sure nobody is looking. Tap the card when it’s just you.'}

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Terminal, ShieldAlert, Vote, LayoutGrid, Check } from 'lucide-react';
+import { Terminal, ShieldAlert, Vote, LayoutGrid, Check, EyeOff } from 'lucide-react';
 import { THEMES } from '@/lib/themes';
 
 interface Props {
@@ -13,6 +13,7 @@ const TABS = [
   { id: 'round', name: 'A Round', icon: Vote },
   { id: 'powers', name: 'Powers', icon: Zap },
   { id: 'win', name: 'Winning', icon: Check },
+  { id: 'table', name: 'Table Rules', icon: EyeOff },
 ];
 
 function Zap({ className }: { className?: string }) {
@@ -117,6 +118,15 @@ export function HowToPlay({ theme, onThemeChange, canChangeTheme }: Props) {
             <p><span className="text-emerald-400 font-semibold">White Hats win</span> when 5 Security Patches are enacted, or when the Root&apos;s access is revoked.</p>
             <p><span className="text-red-400 font-semibold">Black Hats win</span> when 6 Zero-Day Exploits are enacted, or when the Root is elected Architect once 3 or more Exploits are on the board.</p>
             <p className={t.textDim}>At game over, every role is revealed.</p>
+          </>
+        )}
+        {tab === 'table' && (
+          <>
+            <p><span className="text-red-400 font-semibold">If you are locked out:</span> don&apos;t speak, react or hint. That includes at a live table. Your role stays secret. Watch until the game ends. Reactions and nudges are switched off for you.</p>
+            <p><strong>No showing cards.</strong> Your hand and any peek or background-check result are for your eyes only. Say what you like, but never show the screen.</p>
+            <p><strong>The Root stays hidden.</strong> Nobody reveals their role during the game, and the Root never admits to it.</p>
+            <p><strong>Slow table?</strong> After a player has been waiting to act for 20 seconds, any other active player can nudge their seat. The nudge is a quiet ping on that player&apos;s screen. Each seat can be nudged once every 15 seconds by the same player.</p>
+            <p><strong>Storyteller and balance.</strong> The host can switch on a text storyteller that sets the scene for each game, and can adjust the Black Hat count and the number of Exploit cards in the deck within safe limits. After one side wins three games in a row, the lobby suggests a rebalance if a legal change is available.</p>
           </>
         )}
       </div>

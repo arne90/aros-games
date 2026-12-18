@@ -18,7 +18,7 @@ interface Float {
   from: string;
 }
 
-export function EmoteBar({ onEmote }: { onEmote: (id: string) => void }) {
+export function EmoteBar({ onEmote, disabled = false }: { onEmote: (id: string) => void; disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -29,23 +29,28 @@ export function EmoteBar({ onEmote }: { onEmote: (id: string) => void }) {
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [open]);
+  useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
   return (
     <div className="relative" ref={rootRef}>
       <button
         type="button"
         onClick={() => setOpen(!open)}
-        className="p-2.5 rounded-xl border border-white/10 bg-black/30 text-slate-300 hover:bg-white/10 transition-colors"
-        aria-label="Send a reaction"
+        disabled={disabled}
+        className="p-2.5 rounded-xl border border-white/10 bg-black/30 text-slate-300 hover:bg-white/10 transition-colors disabled:cursor-not-allowed disabled:opacity-40"
+        aria-label={disabled ? 'Reactions are off while you are locked out' : 'Send a reaction'}
+        title={disabled ? 'Reactions are off while you are locked out' : undefined}
       >
         <Smile className="w-5 h-5" />
       </button>
-      {open && (
-        <div className="absolute top-full right-0 mt-2 z-30 grid grid-cols-4 gap-1 bg-slate-900 border border-slate-700 rounded-xl p-2 shadow-2xl">
+      {open && !disabled && (
+        <div className="absolute top-full right-0 mt-2 z-30 grid w-max grid-cols-[repeat(4,2.75rem)] gap-1 bg-slate-900 border border-slate-700 rounded-xl p-2 shadow-2xl">
           {EMOTES.map((e) => (
             <button
               key={e.id}
+              type="button"
               onClick={() => { onEmote(e.id); setOpen(false); }}
-              className="w-10 h-10 text-xl rounded-lg hover:bg-white/10 transition-colors"
+              aria-label={e.label}
+              className="flex size-11 items-center justify-center text-2xl leading-none rounded-lg hover:bg-white/10 transition-colors"
               title={e.label}
             >
               {e.glyph}

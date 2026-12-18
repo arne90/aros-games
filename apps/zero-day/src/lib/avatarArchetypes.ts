@@ -171,6 +171,11 @@ export const ARCHETYPES: Record<string, Archetype> = {
 
 // Backdrop overrides equipped from the wardrobe (Equip.backdrop). "none" keeps the archetype's own scene.
 export const BACKDROPS: Record<string, string> = {
+  bdworkbench: grad('bgo', '#334155', '#172237')
+    + Array.from({ length: 11 }, (_, i) => `<path d="M0 ${18 + i * 18}H280" stroke="#94a3b8" stroke-opacity=".12" stroke-width="2" stroke-dasharray="2 16"/>`).join('')
+    + '<rect y="219" width="280" height="61" fill="#413329"/><path d="M0 220H280" stroke="#8f694c" stroke-width="3"/>'
+    + '<rect x="208" y="46" width="48" height="30" rx="4" fill="#122033" stroke="#6b819b" stroke-width="2"/><path d="M214 65h6l6-10 7 12 6-7h10" fill="none" stroke="#86efac" stroke-width="2" stroke-linejoin="round"/>'
+    + '<path d="M32 79v57m0-60v-7m0 11 8-7m-8 7-8-7" fill="none" stroke="#cbd5e1" stroke-width="4" stroke-linecap="round"/><path d="M32 121v15" stroke="#f59e0b" stroke-width="8" stroke-linecap="round"/>',
   bdgrid: grad('bgo', '#1d4ed8', '#1e3a8a')
     + Array.from({ length: 15 }, (_, i) => `<path d="M${i * 20} 0V280M0 ${i * 20}H280" stroke="#bfdbfe${i % 5 ? '33' : '66'}" stroke-width="${i % 5 ? 1 : 2}"/>`).join('')
     + '<circle cx="224" cy="64" r="30" fill="none" stroke="#e0f2fe99" stroke-width="2"/><path d="M224 28V100M188 64H260" stroke="#e0f2fe66" stroke-width="1.5"/>'
@@ -190,7 +195,7 @@ export const BACKDROPS: Record<string, string> = {
     + '<circle cx="140" cy="150" r="70" fill="#fde047"/><path d="M60 128H220M70 146H210M80 164H200M92 182H188" stroke="#be185d" stroke-width="7"/><rect y="188" width="280" height="92" fill="#1e1b4b"/>'
     + Array.from({ length: 8 }, (_, i) => `<path d="M${i * 40 - 20} 280L${140 + (i - 3.5) * 14} 188" stroke="#f0abfc99" stroke-width="2"/>`).join('')
     + [196, 212, 236, 268].map((y) => `<path d="M0 ${y}H280" stroke="#f0abfc88" stroke-width="2"/>`).join(''),
-  // Static glyph rain; CharacterCard layers the animated CSS rain over it for the legendary version.
+  // Glyph rain and its animation both live in the portrait backdrop group.
   bdmatrix: '<rect width="280" height="280" fill="#00110a"/>'
     + Array.from({ length: 14 }, (_, c) => Array.from({ length: 11 }, (_, r) => {
       const ch = '01ｱｲｳｴｵｶｷ'.charAt((c * 7 + r * 3) % 8);
@@ -201,3 +206,11 @@ export const BACKDROPS: Record<string, string> = {
     + Array.from({ length: 70 }, (_, i) => `<rect y="${i * 4}" width="280" height="1.6" fill="#000" opacity="0.28"/>`).join('')
     + `<text x="16" y="36" ${mono} font-size="14" fill="#34d399aa">&gt; login: root_</text>`,
 };
+
+// These hats cannot be layered on top of a hairstyle that's already a head covering.
+const HAIR_COVERINGS = new Set(['hijab', 'turban']);
+const COVERING_HATS = new Set(['beanie', 'cap', 'bandana', 'hardhat', 'propeller', 'fedora', 'wizard', 'catears', 'tinfoil', 'winterhat1', 'winterhat2', 'winterhat3', 'winterhat4', 'beret', 'buckethat', 'gogglecap']);
+
+export function isHeadgearHidden(hair: string, head: string): boolean {
+  return HAIR_COVERINGS.has(hair) && COVERING_HATS.has(head);
+}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Crown, LogOut, Play, Users, Copy, Check, BookOpen, Bot, Plus } from 'lucide-react';
-import { Snapshot } from '@/lib/types';
+import { Crown, LogOut, Play, Users, Copy, Check, BookOpen, Bot, Plus, Minus, ScrollText, Scale } from 'lucide-react';
+import { Snapshot, SettingsChange } from '@/lib/types';
 import { HowToPlay } from './HowToPlay';
 import { themeOrDefault, THEMES } from '@/lib/themes';
 import { BASES, mergeEquip } from '@/lib/characters';
@@ -36,12 +36,13 @@ interface Props {
   onThemeChange: (t: string) => void;
   onKick: (playerId: string) => void;
   onAddBots: (count: number) => void;
+  onSettings: (change: SettingsChange) => void;
   busy: boolean;
   error: string | null;
   code: string;
 }
 
-export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAddBots, busy, error, code }: Props) {
+export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAddBots, onSettings, busy, error, code }: Props) {
   const [copied, setCopied] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const t = themeOrDefault(snapshot.theme);
@@ -136,51 +137,12 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
           ))}
           </AnimatePresence>
           {Array.from({ length: Math.max(0, 5 - count) }).map((_, i) => (
-            isHost ? (
-              <button
-                key={`empty-${i}`}
-                onClick={() => onAddBots(1)}
-                disabled={busy}
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dashed ${t.panelBorder} text-left opacity-60 hover:opacity-100 hover:bg-white/5 transition-all disabled:cursor-wait`}
-              >
-                <div className="w-9 h-9 rounded-full border-2 border-dashed border-slate-600 flex items-center justify-center">
-                  <Plus className="w-4 h-4 text-slate-400" />
-                </div>
-                <div className={`text-sm ${t.textDim}`}>waiting… or fill with a bot</div>
-              </button>
-            ) : (
-            <div
-              key={`empty-${i}`}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dashed ${t.panelBorder} opacity-40`}
-            >
+            <div key={`empty-${i}`} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl border border-dashed ${t.panelBorder} opacity-40`}>
               <div className="w-9 h-9 rounded-full border-2 border-dashed border-slate-600" />
               <div className={`text-sm ${t.textDim}`}>waiting…</div>
             </div>
-            )
           ))}
         </div>
-
-        {isHost && count < 10 && (
-          <div className="flex flex-wrap items-center gap-2 mt-3">
-            <button
-              onClick={() => onAddBots(1)}
-              disabled={busy}
-              className="flex items-center gap-2 text-sm px-3 py-2 rounded-lg border border-sky-400/30 text-sky-200 bg-sky-400/5 hover:bg-sky-400/15 transition-colors disabled:opacity-40"
-            >
-              <Bot className="w-4 h-4" /> Add a bot
-            </button>
-            {count < 5 && (
-              <button
-                onClick={() => onAddBots(5 - count)}
-                disabled={busy}
-                className={`text-sm px-3 py-2 rounded-lg ${t.textDim} hover:text-white transition-colors disabled:opacity-40`}
-              >
-                Fill to 5 with bots
-              </button>
-            )}
-            <span className={`text-xs ${t.textDim}`}>Games with bots pay a smaller BTC reward.</span>
-          </div>
-        )}
 
         {error && (
           <div className="mt-4 text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
@@ -215,28 +177,7 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
         </div>
       </div>
 
-      {isHost && (
-        <div className="w-full max-w-2xl">
-          <div className={`${t.panel} border rounded-2xl p-4`}>
-            <div className={`text-xs uppercase tracking-widest ${t.textDim} mb-2`}>Room theme</div>
-            <div className="flex gap-2 flex-wrap">
-              {Object.values(THEMES).map((th) => (
-                <button
-                  key={th.id}
-                  onClick={() => onThemeChange(th.id)}
-                  className={`px-3 py-1.5 rounded-lg text-sm border transition-all ${
-                    snapshot.theme === th.id
-                      ? `${th.patchColor} ${th.patchText} border-transparent font-semibold`
-                      : `${t.panelBorder} ${t.text} hover:bg-white/5`
-                  }`}
-                >
-                  {th.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      <RoomSettingsPanel snapshot={snapshot} busy={busy} count={count} onAddBots={onAddBots} onSettings={onSettings} onThemeChange={onThemeChange} />
 
       <Footer />
 
@@ -252,5 +193,153 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
         </div>
       )}
     </div>
+  );
+}
+
+function RoomSettingsPanel({ snapshot, busy, count, onAddBots, onSettings, onThemeChange }: {
+  snapshot: Snapshot;
+  busy: boolean;
+  count: number;
+  onAddBots: (count: number) => void;
+  onSettings: (change: SettingsChange) => void;
+  onThemeChange: (theme: string) => void;
+}) {
+  const t = themeOrDefault(snapshot.theme);
+  const isHost = snapshot.you.isHost;
+  const settings = snapshot.settings;
+  const bots = snapshot.players.filter((p) => p.isBot).length;
+  const suggestion = isHost ? settings?.balanceSuggestion ?? null : null;
+  const deck = settings?.deckCounts;
+  const label = `text-xs uppercase tracking-widest ${t.textDim}`;
+  const stepBtn = `flex h-9 w-9 items-center justify-center rounded-lg border ${t.panelBorder} ${t.text} hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-30`;
+  const row = `flex flex-wrap items-center justify-between gap-3 rounded-xl border ${t.panelBorder} bg-black/20 px-3 py-2.5`;
+  return (
+    <section aria-label="Room settings" className="w-full max-w-2xl">
+      <div className={`${t.panel} space-y-3 rounded-2xl border p-4`}>
+        <div className={label}>Room settings{isHost ? '' : ' (host controls)'}</div>
+
+        {settings && (
+          <div className={row}>
+            <div className="flex min-w-0 items-start gap-2.5">
+              <ScrollText className={`mt-0.5 h-4 w-4 shrink-0 ${t.accent}`} aria-hidden="true" />
+              <div>
+                <div id="zd-storyteller-label" className={`text-sm font-semibold ${t.text}`}>Storyteller</div>
+                <div className={`text-xs ${t.textDim}`}>A typed intro and short narrator lines. Text only.</div>
+              </div>
+            </div>
+            {isHost ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={settings.storyteller}
+                aria-labelledby="zd-storyteller-label"
+                disabled={busy}
+                onClick={() => onSettings({ storyteller: !settings.storyteller })}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50 ${settings.storyteller ? 'bg-emerald-500' : 'bg-slate-600'}`}
+              >
+                <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white transition-transform motion-reduce:transition-none ${settings.storyteller ? 'translate-x-5' : ''}`} />
+              </button>
+            ) : (
+              <span className={`text-sm font-semibold ${settings.storyteller ? 'text-emerald-300' : t.textDim}`}>{settings.storyteller ? 'On' : 'Off'}</span>
+            )}
+          </div>
+        )}
+
+        {settings && (
+          <div className={row}>
+            <div className="flex min-w-0 items-start gap-2.5">
+              <Scale className={`mt-0.5 h-4 w-4 shrink-0 ${t.accent}`} aria-hidden="true" />
+              <div>
+                <div className={`text-sm font-semibold ${t.text}`}>Team balance</div>
+                <div className={`text-xs ${t.textDim}`} aria-live="polite">
+                  {settings.teamCounts.white} White Hats · {settings.teamCounts.black} Black Hats · {settings.teamCounts.root} Root
+                  {count < 5 ? ' (preview for 5 players)' : ''}
+                  {deck && <div>{deck.exploit} Exploit / {deck.patch} Patch</div>}
+                </div>
+              </div>
+            </div>
+            {isHost ? (
+              <div className="flex flex-wrap gap-3">
+                <div className="flex items-center gap-2" role="group" aria-label="Black Hat adjustment">
+                  <button type="button" className={stepBtn} aria-label="Fewer Black Hats" disabled={busy || settings.blackBonus <= settings.minBlackBonus}
+                    onClick={() => onSettings({ blackBonus: settings.blackBonus - 1 })}><Minus className="h-4 w-4" /></button>
+                  <span className={`min-w-[5.5rem] text-center font-mono text-sm ${t.text}`}>Black Hats: {settings.teamCounts.black}</span>
+                  <button type="button" className={stepBtn} aria-label="More Black Hats" disabled={busy || settings.blackBonus >= settings.maxBlackBonus}
+                    onClick={() => onSettings({ blackBonus: settings.blackBonus + 1 })}><Plus className="h-4 w-4" /></button>
+                </div>
+                {deck && (
+                  <div className="flex items-center gap-2" role="group" aria-label="Exploit deck adjustment">
+                    <button type="button" className={stepBtn} aria-label="Fewer Exploit cards" disabled={busy || settings.exploitBonus <= settings.minExploitBonus}
+                      onClick={() => onSettings({ exploitBonus: settings.exploitBonus - 1 })}><Minus className="h-4 w-4" /></button>
+                    <span className={`min-w-[7rem] text-center font-mono text-sm ${t.text}`}>Exploit cards: {deck.exploit}</span>
+                    <button type="button" className={stepBtn} aria-label="More Exploit cards" disabled={busy || settings.exploitBonus >= settings.maxExploitBonus}
+                      onClick={() => onSettings({ exploitBonus: settings.exploitBonus + 1 })}><Plus className="h-4 w-4" /></button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <span className={`text-sm ${t.textDim}`}>{settings.blackBonus === 0 ? 'Standard' : `${settings.blackBonus > 0 ? '+' : ''}${settings.blackBonus} Black Hat`}</span>
+            )}
+          </div>
+        )}
+
+        {suggestion?.change && settings && (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-100">
+            <p>
+              {suggestion.winner === 'white' ? 'White Hats' : 'Black Hats'} won 3 in a row:{' '}
+              {suggestion.change.blackBonus !== undefined ? 'remove a Black Hat' : suggestion.winner === 'white' ? 'add an Exploit card to the deck' : 'remove an Exploit card from the deck'}?
+            </p>
+            <div className="flex gap-2">
+              <button type="button" disabled={busy} onClick={() => onSettings({ balanceDecision: 'accept', suggestionId: suggestion.id })}
+                className="rounded-lg bg-amber-300 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-50">Accept</button>
+              <button type="button" disabled={busy} onClick={() => onSettings({ balanceDecision: 'dismiss', suggestionId: suggestion.id })}
+                className="rounded-lg border border-amber-300/40 px-3 py-1.5 font-semibold text-amber-100 hover:bg-amber-400/10 disabled:opacity-50">Dismiss</button>
+            </div>
+          </div>
+        )}
+
+        <div className={row}>
+          <div className="flex min-w-0 items-start gap-2.5">
+            <Bot className="mt-0.5 h-4 w-4 shrink-0 text-sky-300" aria-hidden="true" />
+            <div>
+              <div className={`text-sm font-semibold ${t.text}`}>Bots {bots > 0 ? `(${bots} seated)` : ''}</div>
+              <div className={`text-xs ${t.textDim}`}>Games with bots pay a smaller BTC reward.</div>
+            </div>
+          </div>
+          {isHost && count < 10 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => onAddBots(1)} disabled={busy}
+                className="flex items-center gap-2 rounded-lg border border-sky-400/30 bg-sky-400/5 px-3 py-2 text-sm text-sky-200 transition-colors hover:bg-sky-400/15 disabled:opacity-40">
+                <Bot className="h-4 w-4" /> Add a bot
+              </button>
+              {count < 5 && (
+                <button type="button" onClick={() => onAddBots(5 - count)} disabled={busy}
+                  className={`rounded-lg px-3 py-2 text-sm ${t.textDim} transition-colors hover:text-white disabled:opacity-40`}>
+                  Fill to 5 with bots
+                </button>
+              )}
+            </div>
+          )}
+          {!isHost && <span className={`text-sm ${t.textDim}`}>{bots === 0 ? 'None' : bots}</span>}
+        </div>
+
+        <div className={row}>
+          <span className={`text-sm font-semibold ${t.text}`}>Room theme</span>
+          {isHost ? (
+            <div className="flex flex-wrap gap-2">
+              {Object.values(THEMES).map((theme) => (
+                <button key={theme.id} type="button" disabled={busy} onClick={() => onThemeChange(theme.id)}
+                  aria-pressed={snapshot.theme === theme.id}
+                  className={`rounded-lg border px-3 py-1.5 text-sm transition-colors disabled:opacity-50 ${snapshot.theme === theme.id
+                    ? `${theme.patchColor} ${theme.patchText} border-transparent font-semibold`
+                    : `${t.panelBorder} ${t.text} hover:bg-white/5`}`}>
+                  {theme.name}
+                </button>
+              ))}
+            </div>
+          ) : <span className={`text-sm ${t.textDim}`}>{t.name}</span>}
+        </div>
+      </div>
+    </section>
   );
 }

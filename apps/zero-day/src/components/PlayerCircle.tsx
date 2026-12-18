@@ -1,6 +1,7 @@
 import { Snapshot, GameView } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
-import { Crown, Hammer, Skull, EyeOff, Bot } from 'lucide-react';
+import { useState } from 'react';
+import { Crown, Hammer, Skull, EyeOff, Bot, BellRing } from 'lucide-react';
 import { CharacterCard, CharacterTitle } from '@/components/CharacterCard';
 import { motion, useReducedMotion } from 'motion/react';
 import { VOTE_STEP_MS } from '@/lib/gameCues';
@@ -17,11 +18,15 @@ interface Props {
   onInvestigate: (playerId: string) => void;
   onExecute: (playerId: string) => void;
   onMarkAfk: (playerId: string) => void;
+  onNudge?: (playerId: string) => Promise<boolean>;
+  nudgeDisabled?: boolean;
   busy: boolean;
   pending: string | null;
 }
 
-export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick, onInvestigate, onExecute, onMarkAfk, busy, pending }: Props) {
+export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick, onInvestigate, onExecute, onMarkAfk, onNudge, nudgeDisabled = false, busy, pending }: Props) {
+  const [nudged, setNudged] = useState<string[]>([]);
+  const [sendingNudge, setSendingNudge] = useState<string[]>([]);
   const reduced = useReducedMotion();
   const t = themeOrDefault(snapshot.theme);
   const g: GameView = snapshot.game!;
@@ -56,7 +61,7 @@ export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick
         const isDead = !g.aliveIds.includes(p.id);
         const mood = moods[p.id];
         const isWaitingOn = !isDead && (
-          g.phase === 'vote'
+          g.waitingIds ? g.waitingIds.includes(p.id) : g.phase === 'vote'
             ? (g.votedIds ? !g.votedIds.includes(p.id) : p.id === snapshot.you.id && !snapshot.you.hasVoted)
             : g.phase === 'legislate_chancellor'
               ? g.chancellorId === p.id
@@ -84,6 +89,7 @@ export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick
               isWaitingOn ? 'ring-2 ring-amber-400/60' : p.id === snapshot.you.id ? 'ring-1 ring-emerald-400/40' : ''
             }`}
           >
+            {isWaitingOn && <span aria-hidden="true" className="zd-waiting-pulse pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-amber-300/70" />}
             <span className={`shrink-0 ${isDead && mood !== 'revoked' ? 'grayscale opacity-40 zd-portrait-inactive' : ''}`}>
               <CharacterCard equip={p.equipped} size={64} live mood={mood} className="!w-11 !h-11 sm:!w-12 sm:!h-12 lg:!w-16 lg:!h-16" />
             </span>
@@ -133,6 +139,25 @@ export function PlayerCircle({ snapshot, voteReveal, revoked, onNominate, onPick
             {isDead && <Skull className="w-4 h-4 text-red-400/60" />}
             {isDead && <RevokeStamp name={p.name} animated={revoked.includes(p.id)} />}
           </button>
+          {onNudge && !nudgeDisabled && p.id !== snapshot.you.id && g.nudgeTargetIds?.includes(p.id) && !nudged.includes(p.id) && (
+            <button type="button"
+              disabled={sendingNudge.includes(p.id)}
+              onClick={async () => {
+                setSendingNudge((ids) => [...ids, p.id]);
+                try {
+                  if (await onNudge(p.id)) {
+                    setNudged((ids) => [...ids, p.id]);
+                    window.setTimeout(() => setNudged((ids) => ids.filter((id) => id !== p.id)), 15000);
+                  }
+                } finally {
+                  setSendingNudge((ids) => ids.filter((id) => id !== p.id));
+                }
+              }}
+              aria-label={`Nudge ${p.name}`}
+              className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-400/40 px-2 py-1 text-xs font-semibold text-amber-200 hover:bg-amber-500/15 disabled:opacity-50">
+              <BellRing className="h-3 w-3" aria-hidden="true" /> Nudge
+            </button>
+          )}
           {g.markAfkIds?.includes(p.id) && (
             <button type="button" disabled={busy} onClick={() => onMarkAfk(p.id)}
               aria-label={`Mark ${p.name} AFK`} className="rounded-lg border border-amber-500/40 px-2 py-1 text-xs text-amber-200 hover:bg-amber-500/15 disabled:opacity-50">

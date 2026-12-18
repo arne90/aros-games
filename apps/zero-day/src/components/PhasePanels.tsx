@@ -2,7 +2,8 @@ import { Snapshot, GameView, Side } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
 import { CharacterCard, CharacterTitle } from './CharacterCard';
 import { UnlockToast } from './UnlockToast';
-import { ShieldCheck, Bug, Hammer, Check, X, Skull, ShieldQuestion } from 'lucide-react';
+import { ShieldCheck, Bug, Hammer, Check, X, Skull, ShieldQuestion, ScrollText } from 'lucide-react';
+import { finalNarratorLines } from './TableFlair';
 import { PolicyCard } from './PolicyBoard';
 import { motion, useReducedMotion } from 'motion/react';
 import { waitingOnYou } from '@/lib/gameCues';
@@ -60,6 +61,14 @@ export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, 
           {winText(g.winReason, whiteWon)}
         </p>
 
+        {finalNarratorLines(g).length > 0 && (
+          <div className="mt-4 space-y-1.5 rounded-xl border border-violet-400/30 bg-violet-500/10 px-3 py-2.5 text-left text-violet-100">
+            <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.18em] text-violet-300">
+              <ScrollText className="h-3.5 w-3.5" aria-hidden="true" /> Narrator
+            </div>
+            {finalNarratorLines(g).map((line, i) => <p key={i} className="text-sm italic leading-snug">{line}</p>)}
+          </div>
+        )}
         <UnlockToast inviteReward={snapshot.you.inviteReward} itemIds={snapshot.you.newUnlocks} newCaches={snapshot.you.newCaches} onDecrypt={() => onLeave(true)} equip={snapshot.players.find((p) => p.id === snapshot.you.id)?.equipped} />
         <div className={`mt-6 text-left space-y-1.5`}>
           {g.practice && (

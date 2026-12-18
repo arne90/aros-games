@@ -5,19 +5,15 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .zd-live-portrait .zd-portrait-blink {
-    transform-box: fill-box;
-    transform-origin: center;
+  .zd-live-portrait[data-live] .zd-blink {
     animation: var(--zd-blink-name) var(--zd-blink-period) ease-in-out var(--zd-blink-delay) infinite;
   }
 
-  .zd-live-portrait .zd-portrait-eyes {
-    transform-box: fill-box;
-    transform-origin: center;
+  .zd-live-portrait[data-live] .zd-eyes {
     animation: zd-portrait-glance var(--zd-glance-period) ease-in-out var(--zd-glance-delay) infinite;
   }
 
-  .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes {
+  .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes {
     animation: none;
     /* Hand, vote and veto panels are above the seats on phones and to the left on desktop. */
     transform: translate(0, -4px);
@@ -25,11 +21,11 @@
 
   .zd-seat-grid[data-gaze='seats'] { --zd-seat-gaze: translateX(4px); }
   .zd-seat-grid[data-gaze='seats'] > :nth-child(even) { --zd-seat-gaze: translateX(-4px); }
-  .zd-seat-grid[data-gaze='seats'] .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes {
+  .zd-seat-grid[data-gaze='seats'] .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes {
     transform: var(--zd-seat-gaze);
   }
 
-  .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes {
+  .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes {
     transform: translateY(4px);
   }
 
@@ -39,21 +35,21 @@
   }
 
   @media (min-width: 1024px) {
-    .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes,
-    .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-mood='focused'] .zd-portrait-eyes { transform: translateX(-4px); }
+    .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes,
+    .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes { transform: translateX(-4px); }
   }
 
-  .zd-live-portrait .zd-portrait-head,
-  .zd-live-portrait .zd-portrait-torso {
+  .zd-live-portrait[data-live] :is([data-layer='face'], [data-layer='face-marks'], [data-layer='hair'], [data-layer='eyewear'], [data-layer='headgear'], [data-layer='neck']) {
+    animation: zd-portrait-head-breathe 4s ease-in-out var(--zd-breath-delay) infinite;
+  }
+
+  .zd-live-portrait[data-live] :is([data-layer='body'], [data-layer='outfit'], [data-layer='back'], [data-layer='held']) {
     transform-box: view-box;
     transform-origin: 50% 100%;
-    animation: var(--zd-breathe) 4s ease-in-out var(--zd-breath-delay) infinite;
+    animation: zd-portrait-torso-breathe 4s ease-in-out var(--zd-breath-delay) infinite;
   }
 
-  .zd-live-portrait .zd-portrait-head { --zd-breathe: zd-portrait-head-breathe; }
-  .zd-live-portrait .zd-portrait-torso { --zd-breathe: zd-portrait-torso-breathe; }
-
-  .zd-portrait-inactive .zd-live-portrait :is(.zd-portrait-blink, .zd-portrait-eyes, .zd-portrait-head, .zd-portrait-torso) {
+  .zd-portrait-inactive .zd-live-portrait :is(.zd-blink, .zd-eyes, [data-layer]) {
     animation: none;
   }
 }

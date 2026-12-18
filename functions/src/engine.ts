@@ -17,6 +17,7 @@ import {
   ROOT_ELECTION_EXPLOITS,
   shuffle,
   log,
+  narrate,
 } from './rules';
 
 export interface ActResult {
@@ -35,19 +36,24 @@ function isSeated(state: State, id: string | undefined): id is string {
   return id !== undefined && state.order.includes(id);
 }
 
+function finish(state: State, winner: Side, reason: NonNullable<State['winReason']>) {
+  state.phase = 'game_over';
+  state.winner = winner;
+  state.winReason = reason;
+  narrate(state, winner === 'white' ? 'white_win' : 'black_win');
+}
+
 function finishIfWon(state: State) {
   if (state.patchCount >= TOTAL_PATCH) {
-    state.phase = 'game_over';
-    state.winner = 'white';
-    state.winReason = 'patches';
+    finish(state, 'white', 'patches');
   } else if (state.exploitCount >= TOTAL_EXPLOIT) {
-    state.phase = 'game_over';
-    state.winner = 'black';
-    state.winReason = 'exploits';
+    finish(state, 'black', 'exploits');
   }
 }
 
-// The deck is reshuffled with the discard pile whenever fewer than 3 cards remain, so a hand never splits across a shuffle.
+// A live board holds at most 4 patches and 5 exploits. Even the smallest starting
+// deck (15 cards) leaves at least 6 unplayed cards available between hands.
+// Reshuffle with the discard pile before drawing so a hand never splits a shuffle.
 function refillDeck(state: State) {
   if (state.deck.length >= 3) return;
   state.deck = shuffle([...state.deck, ...state.discard]);
@@ -83,6 +89,7 @@ function chaos(state: State) {
   state.lastChancellorId = null;
   state.chancellorId = null;
   log(state, 'Chaos: three failed votes — an emergency card was enacted.');
+  narrate(state, 'chaos');
   enact(state, card, true);
 }
 
@@ -96,9 +103,12 @@ function enact(state: State, card: Side, fromChaos = false) {
   if (card === 'white') {
     state.patchCount += 1;
     log(state, `A Security Patch was pushed to the Mainframe (${state.patchCount}/${TOTAL_PATCH}).`);
+    if (state.patchCount === 1) narrate(state, 'first_patch');
   } else {
     state.exploitCount += 1;
     log(state, `A Zero-Day Exploit landed on the Mainframe (${state.exploitCount}/${TOTAL_EXPLOIT}).`);
+    if (state.exploitCount === 1) narrate(state, 'first_exploit');
+    if (state.exploitCount === ROOT_ELECTION_EXPLOITS) narrate(state, 'danger_zone');
   }
   finishIfWon(state);
   if (state.phase === 'game_over') return;
@@ -173,10 +183,8 @@ export function vote(
   state.lastPresidentId = state.presidentId;
   state.lastChancellorId = state.chancellorId;
   if (state.exploitCount >= ROOT_ELECTION_EXPLOITS && state.roles[state.chancellorId!] === 'root') {
-    state.phase = 'game_over';
-    state.winner = 'black';
-    state.winReason = 'root_elected';
-    log(state, `${nameOf(state.chancellorId!)} was the Root — the Black Hats seized the Mainframe.`);
+    log(state, `Root revealed: ${nameOf(state.chancellorId!)}. The Black Hats seized the Mainframe.`);
+    finish(state, 'black', 'root_elected');
     return {};
   }
   state.phase = 'legislate_president';
@@ -254,13 +262,13 @@ export function execute(state: State, actorId: string, targetId: string | undefi
   state.dead.push(targetId);
   const wasRoot = state.roles[targetId] === 'root';
   if (wasRoot) {
-    state.phase = 'game_over';
-    state.winner = 'white';
-    state.winReason = 'root_locked_out';
     log(state, `Access revoked: ${nameOf(targetId)} was the Root!`);
+    narrate(state, 'lockout');
+    finish(state, 'white', 'root_locked_out');
     return {};
   }
   log(state, `Access revoked: ${nameOf(targetId)} was cut off from the terminal.`);
+  narrate(state, 'lockout');
   endRound(state);
   return {};
 }

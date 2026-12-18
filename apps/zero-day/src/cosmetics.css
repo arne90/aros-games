@@ -1,52 +1,5 @@
-.zd-cosmetic-card {
-  --zd-frame-shadow: transparent;
-  --zd-glow-color: transparent;
-}
-
-.zd-cosmetic-frame,
-.zd-cosmetic-glow,
-.zd-cosmetic-rain {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--zd-portrait-radius);
-  pointer-events: none;
-}
-
-.zd-cosmetic-card[data-frame]:not([data-frame='none']) .zd-cosmetic-frame {
-  border: 2px var(--zd-frame-line, solid) var(--zd-frame-color, #94a3b8);
-  box-shadow: inset 0 0 0 1px var(--zd-frame-shadow);
-}
-
-.zd-cosmetic-card[data-glow]:not([data-glow='none']) .zd-cosmetic-glow {
-  box-shadow: 0 0 0 1px var(--zd-glow-color), 0 0 12px 1px var(--zd-glow-color);
-}
-
-.zd-cosmetic-card[data-frame='framesteel'] { --zd-frame-color: #94a3b8; --zd-frame-shadow: #e2e8f080; }
-.zd-cosmetic-card[data-frame='frameneon'] { --zd-frame-color: #f0abfc; --zd-frame-shadow: #d946ef; }
-.zd-cosmetic-card[data-frame='framecircuit'] { --zd-frame-color: #34d399; --zd-frame-line: dashed; }
-.zd-cosmetic-card[data-frame='framegold'] { --zd-frame-color: #fbbf24; --zd-frame-shadow: #fef3c7; }
-.zd-cosmetic-card[data-frame='frameglitch'] { --zd-frame-color: #f472b6; --zd-frame-shadow: #67e8f9; }
-.zd-cosmetic-card[data-frame='framebug'] { --zd-frame-color: #a3e635; --zd-frame-line: dotted; }
-.zd-cosmetic-card[data-frame='framelaurel'] { --zd-frame-color: #bbf7d0; --zd-frame-shadow: #ca8a04; }
-.zd-cosmetic-card[data-frame='frameroot'] { --zd-frame-color: #f87171; --zd-frame-shadow: #7f1d1d; }
-.zd-cosmetic-card[data-frame='frameterminal'] { --zd-frame-color: #4ade80; --zd-frame-shadow: #14532d; }
-
-.zd-cosmetic-card[data-glow='glowgreen'] { --zd-glow-color: #4ade8099; }
-.zd-cosmetic-card[data-glow='glowcyan'] { --zd-glow-color: #22d3ee99; }
-.zd-cosmetic-card[data-glow='glowred'] { --zd-glow-color: #f8717199; }
-.zd-cosmetic-card[data-glow='glowpurple'] { --zd-glow-color: #c084fc99; }
-.zd-cosmetic-card[data-glow='glowgold'] { --zd-glow-color: #facc1599; }
-.zd-cosmetic-card[data-glow='glowhalo'] { --zd-glow-color: #f0abfcc0; }
-.zd-cosmetic-card[data-glow='glowember'] { --zd-glow-color: #fb923cb0; }
-.zd-cosmetic-card[data-glow='glowalert'] { --zd-glow-color: #f43f5eb0; }
-
-.zd-cosmetic-glitch::after {
-  content: '';
-  position: absolute;
-  inset: -2px;
-  border: 2px solid #67e8f9;
-  border-radius: inherit;
-  opacity: 0;
+/* Flair paints inside the SVG, in the same order as the portrait layers. */
+.zd-cosmetic-glitch {
   animation: zd-frame-glitch 4.8s steps(1, end) infinite;
 }
 
@@ -55,21 +8,6 @@
 }
 
 .zd-cosmetic-rain {
-  overflow: hidden;
-}
-
-.zd-cosmetic-rain::before {
-  content: '';
-  position: absolute;
-  inset: -48% 0 0;
-  background-image:
-    repeating-linear-gradient(180deg, transparent 0 7px, #6ee7b7 11px, transparent 13px 32px),
-    repeating-linear-gradient(180deg, transparent 0 11px, #a7f3d0 15px, transparent 17px 32px),
-    repeating-linear-gradient(180deg, transparent 0 18px, #34d399 22px, transparent 25px 32px);
-  background-size: 4% 32px, 3% 32px, 4% 32px;
-  background-position: 8% 0, 89% 0, 97% 0;
-  background-repeat: repeat-y;
-  opacity: .43;
   animation: zd-matrix-fall 1.8s linear infinite;
 }
 
@@ -107,9 +45,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .zd-cosmetic-glitch::after,
+  .zd-cosmetic-glitch,
   .zd-cosmetic-pulse,
-  .zd-cosmetic-rain::before,
+  .zd-cosmetic-rain,
   .zd-cosmetic-title.zd-cosmetic-holo { animation: none; }
-  .zd-cosmetic-rain::before { display: none; }
+  .zd-cosmetic-rain { display: none; }
 }

@@ -1,9 +1,9 @@
 import { createAvatar } from '@dicebear/core';
 import { avataaars } from '@dicebear/collection';
 import type { Equip } from '@/lib/characters';
-import { ARCHETYPES, BACKDROPS, type Archetype } from '@/lib/avatarArchetypes';
+import { ARCHETYPES, BACKDROPS, isHeadgearHidden, type Archetype } from '@/lib/avatarArchetypes';
 
-// All coordinates below live in the shared 280x280 avataaars canvas: head spans x 84-196, eyes at y 112, shoulders start at y 200.
+// Shared 280×280 canvas: x=140 is the centerline, eyes sit at y=112, shoulders start at y=200.
 
 const hex = (c: string) => c.replace('#', '');
 
@@ -72,6 +72,7 @@ const CLOTHING: Record<string, string> = {
   overall: 'overall',
   blazer: 'blazerAndShirt',
   tshirt: 'shirtCrewNeck',
+  pockettee: 'shirtCrewNeck',
   flannel: 'collarAndSweater',
   labcoat: 'blazerAndSweater',
   skulltee: 'shirtCrewNeck',
@@ -129,19 +130,19 @@ function ageOverlay(age: number): string {
   return `<g opacity="${o}">${s}</g>`;
 }
 
-function makeupOverlay(makeup: string, fem: boolean): string {
-  let s = '';
-  if (makeup === 'blush' || makeup === 'glam') {
-    s += both(`<ellipse cx="104" cy="132" rx="11" ry="6" fill="#f43f5e" opacity="0.28"/>`);
-  }
-  if (!fem && (makeup === 'lashes' || makeup === 'glam')) {
-    s += both(`<path d="M101 107L95 103M104 104L100 98M108 102L106 96" stroke="#1c1917" stroke-width="2.4" stroke-linecap="round"/>`);
-  }
-  if (fem) {
-    const flick = makeup === 'lashes' || makeup === 'glam' ? 'M107.5 108.5L101 106.5' : '';
-    s += both(`<path d="M108 109L102.5 106M109.5 106.5L105 102M112 105L109.5 100.5${flick}" stroke="#1c1917" stroke-width="2.2" stroke-linecap="round" fill="none"/>`);
-  }
-  return s;
+function blushOverlay(makeup: string): string {
+  return makeup === 'blush' || makeup === 'glam'
+    ? both('<ellipse cx="104" cy="132" rx="11" ry="6" fill="#f43f5e" opacity="0.28"/>') : '';
+}
+
+function lashesOverlay(makeup: string, fem: boolean, eyeShape: string): string {
+  const extra = makeup === 'lashes' || makeup === 'glam';
+  if ((!fem && !extra) || ['closed', 'happy', 'hearts', 'xDizzy'].includes(eyeShape)) return '';
+  const flick = extra ? 'M107.5 108.5L101 106.5' : '';
+  const lashes = `<path d="M108 109L102.5 106M109.5 106.5L105 102M112 105L109.5 100.5${flick}" stroke="#1c1917" stroke-width="2.2" stroke-linecap="round" fill="none"/>`;
+  if (eyeShape === 'wink') return lashes;
+  if (eyeShape === 'winkWacky') return `<g transform="${MIRROR}">${lashes}</g>`;
+  return both(lashes);
 }
 
 // Coordinates are in the eye group's own space (translated by 84, 90).
@@ -164,8 +165,7 @@ function tintEyePair(eyes: string, colors: readonly [string, string], opacity: n
   return eyes.replace(/<path ([^>]*?)d="([^"]+)"[^>]*\/>/, (tag: string, attrs: string, d: string) => {
     const paths = d.split(/Z(?=M)/);
     if (paths.length !== 2) return tag;
-    paths[0] += 'Z';
-    return paths.map((path, i) => `<path ${attrs}d="${path}" fill="${colors[i]}" stroke="#15131b" stroke-width="0.8" opacity="${opacity}"/>`).join('');
+    return paths.map((path, i) => `<path ${attrs}d="${i === 0 ? path + 'Z' : path}" fill="${colors[i]}" stroke="#15131b" stroke-width="0.8" opacity="${opacity}"/>`).join('');
   });
 }
 
@@ -187,12 +187,15 @@ function coloredEyes(raw: string, shape: string, tint: EyeTint | undefined): str
   const treatment = clip
     ? `<defs><clipPath id="iris-shape"><path d="${clip}"/></clipPath></defs><g clip-path="url(#iris-shape)">${irises}</g>`
     : irises;
-  const close = raw.lastIndexOf('</g>');
-  return close < 0 ? raw : raw.slice(0, close) + treatment + raw.slice(close);
+  return raw + treatment;
 }
 
 function faceMarkOverlay(mark: string | undefined, skin: string): string {
   switch (mark) {
+    case 'beautymark':
+      return '<circle cx="169" cy="141" r="2.3" fill="#38241f" stroke="#e9b38e" stroke-width=".45"/>';
+    case 'cheekstripe':
+      return '<path d="M96 128q8 5 18 4" fill="none" stroke="#53647a" stroke-width="3.4" stroke-linecap="round" opacity=".8"/>';
     case 'scar':
       return '<path d="M172 124l-5 9 2 3-6 10" fill="none" stroke="#4b1927" stroke-opacity="0.72" stroke-width="3.5" stroke-linecap="round"/><path d="M173 125l-5 8 2 3-6 10" fill="none" stroke="#f9a8a0" stroke-opacity="0.72" stroke-width="1.35" stroke-linecap="round"/>';
     case 'freckles':
@@ -231,12 +234,17 @@ function fabricPattern(pattern: string | undefined, fabric: string): string {
   let print = '';
   if (pattern === 'stripes') {
     print = '<path d="M1 0v22m3-22v22" stroke="#fff" stroke-opacity=".27" stroke-width="1"/>';
+  } else if (pattern === 'microdots') {
+    print = '<circle cx="3" cy="4" r="1" fill="#fff" opacity=".32"/><circle cx="9" cy="12" r="1" fill="#fff" opacity=".32"/>';
+  } else if (pattern === 'chevrons') {
+    print = '<path d="m-1 0 7 6 7-6m-14 8 7 6 7-6m-14 8 7 6 7-6" fill="none" stroke="#030712" stroke-opacity=".2" stroke-width="1.2"/>';
   } else if (pattern === 'camo') {
     print = '<path d="M0 4h8l6 5-6 7H0Zm24 20-6-4 3-8 9-2 8 6v8Z" fill="#030712" opacity=".23"/><path d="m22 0 3 6-7 6-8-3 3-9ZM0 18l9-2 8 8H0Zm38-14-6 3-3-7h9Z" fill="#fff" opacity=".19"/>';
   } else if (pattern === 'glitch') {
     print = '<path d="M0 3h19v3H0Zm24 10h14v2H24ZM10 19h23v2H10Z" fill="#86f7df" opacity=".48"/><path d="M4 5h19v2H4Zm22 10h12v2H26ZM8 21h19v1H8Z" fill="#fb7185" opacity=".45"/><path d="M1 11h11m12-2h10" stroke="#0f172a" opacity=".4"/>';
   } else return '';
-  return `<defs><clipPath id="fabric">${fabric}</clipPath><pattern id="fabric-print" width="${pattern === 'stripes' ? 12 : 38}" height="${pattern === 'stripes' ? 22 : 24}" patternUnits="userSpaceOnUse">${print}</pattern></defs><path d="M32 180H248V280H32Z" fill="url(#fabric-print)" clip-path="url(#fabric)"/>`;
+  const [width, height] = pattern === 'stripes' ? [12, 22] : pattern === 'microdots' || pattern === 'chevrons' ? [12, 16] : [38, 24];
+  return `<defs><clipPath id="fabric">${fabric}</clipPath><pattern id="fabric-print" width="${width}" height="${height}" patternUnits="userSpaceOnUse">${print}</pattern></defs><path d="M32 180H248V280H32Z" fill="url(#fabric-print)" clip-path="url(#fabric)"/>`;
 }
 
 function tailoredOutfit(outfit: string, tint: string, pattern: string | undefined): string {
@@ -292,6 +300,9 @@ function legacyFabric(clothes: string, tint: string): string {
 }
 
 function outfitOverlay(outfit: string, tint: string, pattern: string | undefined): string {
+  if (outfit === 'pockettee') {
+    return '<path d="M177 229h24v17l-12 8-12-8Z" fill="#020617" opacity=".23"/><path d="M177 229h24" stroke="#fff" stroke-opacity=".32" stroke-width="2"/>';
+  }
   if (outfit === 'tshirt') {
     return `<text x="140" y="262" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-weight="700" font-size="20" fill="#ffffff" opacity="0.92">sudo</text>`;
   }
@@ -353,7 +364,9 @@ function headgearOverlay(head: string): string {
     case 'wizard':
       return `<path d="M90 88C104 62 122 32 150 4C156 0 162 4 158 10C152 34 166 62 190 88Z" fill="#1e3a8a"/><path d="M52 92C64 78 216 78 228 92C218 104 62 104 52 92Z" fill="#1d4ed8"/><path d="M96 80C124 74 156 74 184 80" stroke="#fde68a" stroke-width="4" fill="none"/><path d="M132 46L135 53L142 54L137 59L138 66L132 62L126 66L127 59L122 54L129 53Z" fill="#fde68a"/><circle cx="156" cy="34" r="3" fill="#fde68a"/><circle cx="162" cy="62" r="2.5" fill="#fde68a"/>`;
     case 'tinfoil':
-      return `<path d="M88 92C98 62 118 32 146 4C152 30 170 62 192 92C160 100 120 100 88 92Z" fill="#c7ccd4"/><path d="M146 4C152 30 170 62 192 92L170 94C160 66 152 40 146 4Z" fill="#9aa1ab"/><path d="M146 4L124 56L138 52L116 94M146 4L150 50L164 46L158 96" stroke="#ffffffaa" stroke-width="2.5" fill="none" stroke-linejoin="round"/><path d="M104 74L124 82L112 94M170 70L182 86" stroke="#6b7280" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M80 90C110 80 170 80 200 90C204 98 198 102 190 100C160 94 120 94 90 100C82 102 76 98 80 90Z" fill="#aeb4bd"/><path d="M86 92C112 86 168 86 194 92" stroke="#ffffff88" stroke-width="2" fill="none" stroke-linecap="round"/>`;
+      // Broad cap with a crimped rolled rim, rather than a cone that narrows
+      // above the temples and lets the scalp show through at the sides.
+      return `<path d="M77 91 89 65l15-18 25-18 15-19 9 23 25 15 16 21 9 22q-63 17-126 0Z" fill="#d5dce5" stroke="#5d6673" stroke-width="2.3" stroke-linejoin="round"/><path d="m144 10-10 34-28 15-12 33-17-1 12-26 15-18 25-18Z" fill="#a2adbd"/><path d="m144 10 9 23 25 15 16 21 9 22-24 5-7-28-18-11-3-15-17 2Z" fill="#9da8b7"/><path d="m93 76 16-11 13 1 11-20 18-4m-34 51 9-16 22-10 8 4 15-5m13 14 9-5" fill="none" stroke="#f8fafc" stroke-opacity=".88" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round"/><path d="M77 86q27 3 39-2 23-5 47 0 19 5 38 1l5 8-7 7q-20 0-35-5-26-5-50 0-15 5-34 5l-7-6Z" fill="#adb9c8" stroke="#5d6673" stroke-width="2" stroke-linejoin="round"/><path d="m83 92 20-1 18-5q21-3 40 1l22 4 15 1" fill="none" stroke="#f8fafc" stroke-opacity=".82" stroke-width="1.7" stroke-linecap="round"/>`;
     case 'hackermask':
       return `<path d="M82 122C104 136 176 136 198 122L200 144C198 170 176 192 140 196C104 192 82 170 80 144Z" fill="#111827" stroke="#000" stroke-opacity="0.4" stroke-width="2"/><path d="M82 122C104 136 176 136 198 122" fill="none" stroke="#22c55e" stroke-width="2.5" stroke-linecap="round"/><path d="M80 126L60 116M200 126L220 116" stroke="#111827" stroke-width="5" stroke-linecap="round"/><text x="140" y="172" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-weight="700" font-size="22" fill="#22c55e">&gt;_</text><path d="M96 150H112M168 150H184M104 160H116M164 160H176" stroke="#22c55e55" stroke-width="2" stroke-linecap="round"/>`;
     case 'beret':
@@ -376,6 +389,10 @@ function headgearOverlay(head: string): string {
 }
 
 function eyewearOverlay(eyes: string): string {
+  if (eyes === 'clearframes') {
+    return '<path d="M131 110q9-8 18 0M87 102l8 3m98-3-8 3" fill="none" stroke="#e2e8f0" stroke-width="3" stroke-linecap="round"/>'
+      + both('<rect x="94" y="100" width="37" height="25" rx="8" fill="#ecfeff" fill-opacity=".14" stroke="#e2e8f0" stroke-width="3"/><path d="m99 108 7-4" stroke="#fff" stroke-opacity=".7" stroke-width="1.6" stroke-linecap="round"/>');
+  }
   if (eyes === 'monocle') {
     return `<circle cx="166" cy="112" r="16" fill="#bae6fd" fill-opacity="0.18" stroke="#d4a72c" stroke-width="3.5"/><path d="M180 120C190 140 186 170 198 200" stroke="#d4a72c" stroke-width="1.8" fill="none" stroke-dasharray="3 2"/>`;
   }
@@ -446,16 +463,36 @@ function heldOverlay(held: string, skin: string): string {
   return item + hand;
 }
 
-// Avataaars' top-level groups, in paint order. Keep its positioning transforms on
-// inner groups so CSS transforms on the outer groups don't replace them.
-const WRAP_OPEN = '<g transform="translate(8)">';
-const CLOTHING_MARK = '<g transform="translate(0 170)">';
-const MOUTH_MARK = '<g transform="translate(78 134)">';
-const NOSE_MARK = '<g transform="translate(104 122)">';
-const EYES_MARK = '<g transform="translate(76 90)">';
-const BROWS_MARK = '<g transform="translate(76 82)">';
-const HAIR_MARK = '<g transform="translate(-1)">';
-const REST_MARK = '<g transform="translate(49 72)">';
+// Read DiceBear's generated group boundaries structurally, retaining only its
+// artwork. Anchors and paint order are owned here, not by the supplier's SVG.
+// This tokenization only handles trusted, generated SVG (attribute values are escaped).
+function svgChildren(svg: string): { tag: string; inner: string }[] {
+  const children: { tag: string; inner: string }[] = [];
+  let depth = 0;
+  let tag = '';
+  let start = 0;
+  for (const match of svg.matchAll(/<[^>]+>/g)) {
+    const token = match[0];
+    const index = match.index ?? 0;
+    if (token.startsWith('</')) {
+      if (--depth === 0) children.push({ tag, inner: svg.slice(start, index) });
+    } else if (token.endsWith('/>')) {
+      if (depth === 0) children.push({ tag: token, inner: '' });
+    } else if (depth++ === 0) {
+      tag = token;
+      start = index + token.length;
+    }
+  }
+  return children;
+}
+
+function diceBearParts(options: Record<string, unknown>) {
+  const avatar = createAvatar(avataaars, options as never).toString();
+  const groups = svgChildren(svgChildren(avatar)[0]?.inner ?? '');
+  const canvas = groups.find(({ tag }) => tag === '<g transform="translate(8)">');
+  return new Map(svgChildren(canvas?.inner ?? '').filter(({ tag }) => tag.startsWith('<g '))
+    .map(({ tag, inner }) => [tag.match(/transform="([^"]+)"/)?.[1], inner]));
+}
 
 function bustOverlay(outfit: string): string {
   const shade = outfit === 'labcoat' || outfit === 'fieldlabcoat' ? '#64748b' : '#000000';
@@ -476,7 +513,7 @@ const FEM_BROWS: Record<string, string> = {
 
 // Measured hair silhouettes: topmost pixel and half-width from x 140 up to y 70 / y 110.
 type HairFit = { top: number; h70: number; h110: number };
-const BALD: HairFit = { top: 30, h70: 56, h110: 58 };
+const BALD: HairFit = { top: 36, h70: 54, h110: 66 };
 const HAIR_FIT: Record<string, HairFit> = {
   short: { top: 17, h70: 58, h110: 59 }, buzz: { top: 35, h70: 53, h110: 57 }, sidepart: { top: 35, h70: 53, h110: 57 },
   widow: { top: 30, h70: 53, h110: 55 }, receding: { top: 30, h70: 56, h110: 63 }, professor: { top: 30, h70: 75, h110: 87 },
@@ -487,74 +524,81 @@ const HAIR_FIT: Record<string, HairFit> = {
   waves: { top: 16, h70: 70, h110: 86 }, curls: { top: 10, h70: 98, h110: 100 }, afro: { top: 0, h70: 106, h110: 116 },
   afroband: { top: 0, h70: 121, h110: 132 }, bun: { top: 0, h70: 56, h110: 59 }, locs: { top: 14, h70: 87, h110: 93 },
   dread: { top: 19, h70: 60, h110: 60 }, flowers: { top: 12, h70: 73, h110: 76 }, mohawk: { top: 8, h70: 56, h110: 58 },
+  hijab: { top: 19, h70: 70, h110: 75 }, turban: { top: 25, h70: 76, h110: 80 },
   shavedsides: { top: 10, h70: 58, h110: 62 }, bighair: { top: 12, h70: 102, h110: 106 }, dreads2: { top: 14, h70: 72, h110: 82 },
 };
 
-// Natural geometry of hats that resize with the hair: half-width, top y and the y they rest on (scaling pivot).
-const HAT_SHAPE: Record<string, { half: number; top: number; pivot: number; maxScale: number }> = {
-  bandana: { half: 61, top: 44, pivot: 70, maxScale: 1.6 },
-  headphones: { half: 66, top: 12, pivot: 118, maxScale: 1.35 },
+// Crown-fitting headwear. Each rim is anchored at the temples; wide hair
+// widens the rim a little, then flares out beneath it instead of scaling up
+// the entire hat to match the hairstyle. Winter hats retain side/back hair.
+const HAT_RIMS: Record<string, { side: number; center: number; scale: number; lift?: number; height?: number }> = {
+  beanie: { side: 100, center: 86, scale: .93, lift: 2 },
+  cap: { side: 101, center: 99, scale: .91, lift: 7 },
+  hardhat: { side: 105, center: 106, scale: .93, lift: 7 },
+  propeller: { side: 98, center: 96, scale: .96, lift: 2 },
+  fedora: { side: 90, center: 94, scale: .92, lift: 2 },
+  wizard: { side: 93, center: 97, scale: .92, height: .94 },
+  tinfoil: { side: 96, center: 93, scale: 1, lift: 1 },
+  beret: { side: 84, center: 82, scale: .94 },
+  buckethat: { side: 91, center: 91, scale: .94, lift: 1 },
+  gogglecap: { side: 89, center: 83, scale: .98 },
+  winterhat1: { side: 78, center: 73, scale: .96 },
+  winterhat2: { side: 89, center: 77, scale: .96, height: .94 },
+  winterhat3: { side: 101, center: 87, scale: .94, lift: 2, height: .92 },
+  winterhat4: { side: 72, center: 72, scale: .98 },
 };
-
-// Head-hugging hats: hair above the brim is hidden; below it, volume rounds out from the hat edge like a puff.
-const HAT_BRIM: Record<string, { edge: number; brim: number; mid: number }> = {
-  beanie: { edge: 72, brim: 100, mid: 76 },
-  cap: { edge: 76, brim: 106, mid: 92 },
-  hardhat: { edge: 78, brim: 104, mid: 96 },
-  propeller: { edge: 80, brim: 100, mid: 92 },
-  fedora: { edge: 84, brim: 90, mid: 82 },
-  wizard: { edge: 86, brim: 94, mid: 86 },
-  tinfoil: { edge: 88, brim: 94, mid: 86 },
-  beret: { edge: 78, brim: 85, mid: 79 },
-  buckethat: { edge: 74, brim: 92, mid: 84 },
-  gogglecap: { edge: 81, brim: 89, mid: 77 },
-};
-
-function underHatClip(head: string): string | null {
-  const h = HAT_BRIM[head];
-  if (!h) return null;
-  const { edge: l, brim: b, mid } = h;
-  const r = 280 - l;
-  return `M${l} ${b - 4}C${l - 34} ${b - 4} ${l - 62} ${b + 14} ${l - 62} ${b + 44}V280H${r + 62}V${b + 44}C${r + 62} ${b + 14} ${r + 34} ${b - 4} ${r} ${b - 4}Q140 ${mid} ${l} ${b - 4}Z`;
-}
-
-const COVERING_HAIR = new Set(['hijab', 'turban']);
-const BLOCKED_ON_COVERING = new Set(['beanie', 'cap', 'bandana', 'hardhat', 'propeller', 'fedora', 'wizard', 'catears', 'tinfoil', 'winterhat1', 'winterhat2', 'winterhat3', 'winterhat4', 'beret', 'buckethat', 'gogglecap']);
-
-export function isHeadgearHidden(hair: string, head: string): boolean {
-  return COVERING_HAIR.has(hair) && BLOCKED_ON_COVERING.has(head);
-}
 
 const at = (dx: number, dy: number, sx: number, sy: number, px: number, py: number, svg: string) =>
   `<g transform="translate(${(px + dx).toFixed(1)} ${(py + dy).toFixed(1)}) scale(${sx.toFixed(3)} ${sy.toFixed(3)}) translate(${-px} ${-py})">${svg}</g>`;
 
-function placedHeadgear(head: string, hair: string): string {
-  if (isHeadgearHidden(hair, head)) return '';
-  const svg = headgearOverlay(head);
-  if (!svg || COVERING_HAIR.has(hair)) return svg;
+function fitHeadgear(head: string, hair: string, svg: string): { svg: string; clip?: string } {
+  if (!svg) return { svg };
   const fit = HAIR_FIT[hair] ?? BALD;
-  const skullTop = Math.min(fit.top, 34);
-
-  if (head === 'crown') {
-    const room = skullTop + 34;
-    const s = Math.min(1, room / 50);
-    return at(0, room - 50 * s, s, s, 140, 0, svg);
+  const rim = HAT_RIMS[head];
+  if (rim) {
+    const volume = Math.min(1, Math.max(0, (fit.h70 - 60) / 42));
+    const sx = rim.scale + .17 * volume;
+    const lift = rim.lift ?? 0;
+    const side = rim.side - lift;
+    const sy = rim.height ?? 1;
+    const center = side + (rim.center - rim.side) * sy - 3;
+    const half = 54 + 11 * volume;
+    const l = 140 - half;
+    const r = 140 + half;
+    return {
+      svg: at(0, -lift, sx, sy, 140, rim.side, svg),
+      clip: `M0 ${side + 43}C${l - 24} ${side + 42} ${l - 36} ${side + 15} ${l} ${side - 3}Q140 ${2 * center - side + 3} ${r} ${side - 3}C${r + 36} ${side + 15} ${r + 24} ${side + 42} 280 ${side + 43}V280H0Z`,
+    };
   }
-  if (head === 'catears') return `<g transform="translate(0 ${Math.min(13, Math.max(-14, fit.top - 17))})">${svg}</g>`;
-  if (head === 'cathedral') return at(0, Math.min(20, Math.max(-18, skullTop - 22)), 1, 1, 140, 50, svg);
-  if (head === 'astralhorns') return at(0, Math.min(16, Math.max(-8, skullTop - 15)), Math.min(1.47, Math.max(1, fit.h70 / 65)), 1, 140, 45, svg);
-  if (head === 'satellite') return at(0, Math.max(0, skullTop - 18), 1, 1, 140, 40, svg);
-  if (head === 'halo') return `<g transform="translate(0 ${Math.min(14, Math.max(-6, skullTop - 20))})">${svg}</g>`;
-
-  const shape = HAT_SHAPE[head];
-  if (!shape) return svg;
-  const wide = head === 'headphones' ? fit.h110 + 6 : fit.h70 + 1;
-  const sx = Math.min(shape.maxScale, Math.max(1, wide / shape.half));
-  // A bun pokes out above headphones instead of stretching them.
-  const hairTop = hair === 'bun' ? 17 : fit.top;
-  const wantTop = head === 'bandana' ? shape.top : Math.min(shape.top, hairTop - (head === 'headphones' ? 6 : 3));
-  const sy = Math.min(shape.maxScale, Math.max(1, (shape.pivot - wantTop) / (shape.pivot - shape.top)));
-  return sx === 1 && sy === 1 ? svg : at(0, 0, sx, sy, 140, shape.pivot, svg);
+  const crown = Math.min(fit.top, 36);
+  switch (head) {
+    case 'bandana':
+      return { svg: at(0, 3, Math.min(1.48, Math.max(.94, (fit.h70 + 3) / 63)), 1, 140, 70, svg) };
+    case 'headphones': {
+      // The speaker cups track the ears/outer hair; the band clears the bulk.
+      const sx = Math.min(1.55, Math.max(.9, (fit.h110 + 8) / 71));
+      const sy = fit.top < 12 && hair !== 'bun' && hair !== 'mohawk' ? 1.07 : .91;
+      return { svg: at(0, 4, sx, sy, 140, 118, svg) };
+    }
+    case 'crown':
+      return { svg: at(0, Math.max(0, crown - 27), crown < 18 ? .89 : .95, crown < 18 ? .88 : .92, 140, 49, svg) };
+    case 'catears':
+      return { svg: at(0, Math.max(-7, crown - 24), fit.h70 > 78 ? 1.22 : 1, .95, 140, 61, svg) };
+    case 'cathedral':
+      return { svg: at(0, Math.max(-15, crown - 31), fit.h70 > 78 ? 1.13 : .97, .97, 140, 70, svg) };
+    case 'astralhorns':
+      return { svg: at(0, Math.max(-6, crown - 27), Math.min(1.34, Math.max(.92, fit.h70 / 65)), .96, 140, 65, svg) };
+    case 'satellite':
+      return { svg: at(0, Math.max(0, crown - 24), .96, .95, 140, 52, svg) };
+    case 'halo':
+      return { svg: at(0, Math.max(4, crown - 28), fit.h70 > 78 ? 1.16 : 1, 1, 140, 14, svg) };
+    case 'vr':
+      return { svg: at(0, 1, 1.04, .94, 140, 112, svg) };
+    case 'hackermask':
+      return { svg: at(0, -1, .97, .94, 140, 122, svg) };
+    default:
+      return { svg };
+  }
 }
 
 // Drawn behind the character so it reads as a backpack peeking out past the shoulders.
@@ -565,8 +609,60 @@ function backpackBehind(held: string): string {
   return side(10) + side(230);
 }
 
-const wrap = (inner: string) => `${WRAP_OPEN}${inner}</g>`;
-const part = (name: string, inner: string) => inner ? `<g class="zd-portrait-${name}">${inner}</g>` : '';
+const translated = (x: number, y: number, inner: string) => `<g transform="translate(${x} ${y})">${inner}</g>`;
+
+// The three face components share the exact same canvas, regardless of the
+// size of their paths (e.g. a wink, tear, raised brow or wide-open mouth).
+const anchor = (name: string, x: number, y: number, inner: string) =>
+  `<g class="zd-${name}" style="transform-box:view-box;transform-origin:${x}px ${y}px">${inner}</g>`;
+
+export const PORTRAIT_LAYERS = [
+  'backdrop', 'glow', 'back', 'body', 'outfit', 'neck', 'face', 'face-marks', 'hair', 'eyewear', 'headgear', 'held', 'frame',
+] as const;
+
+const GLOWS: Record<string, string> = {
+  glowgreen: '#4ade80', glowcyan: '#22d3ee', glowred: '#f87171', glowpurple: '#c084fc',
+  glowgold: '#facc15', glowhalo: '#f0abfc', glowember: '#fb923c', glowalert: '#f43f5e',
+};
+
+const FRAMES: Record<string, { color: string; inner?: string; dash?: string }> = {
+  framesteel: { color: '#94a3b8', inner: '#e2e8f080' },
+  frameneon: { color: '#f0abfc', inner: '#d946ef' },
+  framecircuit: { color: '#34d399', dash: '9 6' },
+  framegold: { color: '#fbbf24', inner: '#fef3c7' },
+  frameglitch: { color: '#f472b6', inner: '#67e8f9' },
+  framebug: { color: '#a3e635', dash: '2 4' },
+  framelaurel: { color: '#bbf7d0', inner: '#ca8a04' },
+  frameroot: { color: '#f87171', inner: '#7f1d1d' },
+  frameterminal: { color: '#4ade80', inner: '#14532d' },
+};
+
+function glowOverlay(id: string, animate: boolean): string {
+  const color = GLOWS[id];
+  if (!color) return '';
+  // Fade into the backdrop, rather than compositing a light over the portrait.
+  return `<g${animate && id === 'glowhalo' ? ' class="zd-cosmetic-pulse"' : ''}>${[18, 12, 6, 2].map((width, i) =>
+    `<rect x="1" y="1" width="278" height="278" rx="47" stroke="${color}" stroke-width="${width}" opacity="${[.13, .2, .38, .95][i]}"/>`,
+  ).join('')}</g>`;
+}
+
+function frameOverlay(id: string, animate: boolean): string {
+  const frame = FRAMES[id];
+  if (!frame) return '';
+  return `<rect x="2" y="2" width="276" height="276" rx="46" stroke="${frame.color}" stroke-width="4"${frame.dash ? ` stroke-dasharray="${frame.dash}"` : ''}/>`
+    + (frame.inner ? `<rect x="5" y="5" width="270" height="270" rx="43" stroke="${frame.inner}" stroke-width="1.5"/>` : '')
+    + (animate && id === 'frameglitch' ? '<rect class="zd-cosmetic-glitch" x="2" y="2" width="276" height="276" rx="46" stroke="#67e8f9" stroke-width="4" opacity="0"/>' : '');
+}
+
+const RAIN = `<g class="zd-cosmetic-rain" opacity=".45">${[19, 53, 89, 128, 178, 232, 261].map((x, i) =>
+  `<path d="M${x} -38V284" stroke="${i % 2 ? '#34d399' : '#a7f3d0'}" stroke-width="${i % 3 + 1}" stroke-dasharray="${9 + i} ${23 - i}" stroke-dashoffset="${i * 11}"/>`,
+).join('')}</g>`;
+
+// Split the original Avataaars silhouette so the garment can sit below the
+// neck and the animated head can move independently of the torso.
+const BODY = 'M116 175H164v24h4a72 72 0 0 1 72 72v9H40v-9a72 72 0 0 1 72-72h4Z';
+const HEAD = 'M140 36a56 56 0 0 0-56 56v6.17A12 12 0 0 0 74 110v14a12 12 0 0 0 10.3 11.88A56 56 0 0 0 140 186a56 56 0 0 0 55.7-50.12A12 12 0 0 0 206 124v-14a12 12 0 0 0-10-11.83V92a56 56 0 0 0-56-56Z';
+const NECK_SHADOW = '<path d="M116 177v12a56 56 0 0 0 48 0v-12Z" fill="#000" fill-opacity=".1"/>';
 
 /** Scope every generated definition and its local references to this inline portrait. */
 export function namespaceAvatarIds(svg: string, prefix: string): string {
@@ -576,21 +672,25 @@ export function namespaceAvatarIds(svg: string, prefix: string): string {
     .replace(/(\s(?:xlink:)?href="#)([^"]+)"/g, `$1${prefix}-$2"`);
 }
 
-export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; beard: string; outfit: string; eye?: EyeTint }): string {
+export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; beard: string; outfit: string; eye?: EyeTint }, animate = false): string {
   const type = ARCHETYPES[e.base] ?? ARCHETYPES.generic;
   const fem = e.body === 'f';
-  const winter = COVERING_HAIR.has(e.hair) ? undefined : WINTER_TOPS[e.head];
-  const top = winter ?? HAIR_TOPS[e.hair];
+  const visibleHead = !isHeadgearHidden(e.hair, e.head) ? e.head : 'none';
+  const winter = WINTER_TOPS[visibleHead];
+  const top = HAIR_TOPS[e.hair];
   const beard = BEARDS[e.beard ?? 'none'];
   const outfitColor = LIGHT_UNDERSHIRT.has(e.outfit) ? '#f4f4f0' : colors.outfit;
   const brows = e.brows ?? 'defaultNatural';
+  const eyeShape = e.eyeShape ?? 'default';
+  const makeup = e.makeup ?? 'none';
 
-  const options: Record<string, unknown> = {
+  // DiceBear choices come from the catalog whitelists and fixed lookup tables.
+  const options = {
+    clip: false,
     seed: e.base,
     top: top ? [top] : undefined,
     topProbability: top ? 100 : 0,
     hairColor: [hex(colors.hair)],
-    hatColor: [hex(colors.outfit)],
     accessories: ACCESSORIES[e.eyes] ? [ACCESSORIES[e.eyes]] : undefined,
     accessoriesProbability: ACCESSORIES[e.eyes] ? 100 : 0,
     accessoriesColor: ['262e33'],
@@ -601,58 +701,57 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     clothingGraphic: [e.clothingGraphic ?? 'skull'],
     clothesColor: [hex(outfitColor)],
     skinColor: [hex(colors.skin)],
-    eyes: [e.eyeShape ?? 'default'],
+    eyes: [eyeShape],
     eyebrows: [fem ? FEM_BROWS[brows] ?? brows : brows],
     mouth: [e.mouth ?? 'smile'],
   };
-  // Option values come from fixed whitelists (client lookup tables and server sanitizing), so the loose typing is safe.
-  const avatar = createAvatar(avataaars, options as never).toString();
-  const open = avatar.indexOf('>') + 1;
-  const raw = avatar.slice(open).replace(/<\/svg>\s*$/, '');
-
-  const w = raw.indexOf(WRAP_OPEN) + WRAP_OPEN.length;
-  const c = raw.indexOf(CLOTHING_MARK, w);
-  const m = raw.indexOf(MOUTH_MARK, c);
-  const n = raw.indexOf(NOSE_MARK, m);
-  const eStart = raw.indexOf(EYES_MARK, n);
-  const b = raw.indexOf(BROWS_MARK, eStart);
-  const h = raw.indexOf(HAIR_MARK, b);
-  const r = raw.indexOf(REST_MARK, h);
-  const end = raw.lastIndexOf('</g></g>');
-  const clothes = raw.slice(c, m);
+  const parts = diceBearParts(options);
+  const clothes = parts.get('translate(0 170)') ?? '';
   const tailored = NEW_OUTFITS.has(e.outfit);
-  const torso = (tailored ? tailoredOutfit(e.outfit, colors.outfit, e.pattern)
-    : wrap(clothes) + (e.pattern && e.pattern !== 'none' && e.outfit !== 'vest' ? fabricPattern(e.pattern, legacyFabric(clothes, outfitColor)) : ''))
-    + (fem ? bustOverlay(e.outfit) : '');
-  const eyes = part('blink', wrap(coloredEyes(raw.slice(eStart, b), e.eyeShape ?? 'default', colors.eye)));
-  const face = part('mouth', wrap(raw.slice(m, n)))
-    + wrap(raw.slice(n, eStart))
-    + part('eyes', eyes)
-    + part('brows', wrap(raw.slice(b, h)))
-    + ageOverlay(Number(e.age ?? 0))
-    + faceMarkOverlay(e.faceMark, colors.skin)
-    + makeupOverlay(e.makeup ?? 'none', fem)
-    + earringsOverlay(e.earrings ?? 'none');
+  const outfit = (tailored ? tailoredOutfit(e.outfit, colors.outfit, e.pattern)
+    : translated(8, 170, clothes) + (e.outfit !== 'vest' ? fabricPattern(e.pattern, legacyFabric(clothes, outfitColor)) : ''))
+    + (fem ? bustOverlay(e.outfit) : '')
+    + outfitOverlay(e.outfit, colors.outfit, e.pattern)
+    // Keep the pin; older full-chest signatures would obscure the new tailoring.
+    + (tailored ? `<g transform="translate(23 75) scale(.73)">${pinOverlay(type)}</g>` : type.signature + pinOverlay(type));
 
-  const hairClip = COVERING_HAIR.has(e.hair) ? null : underHatClip(e.head);
-  const hairInner = wrap(raw.slice(h, r)) + (winter ? '' : hairOverlay(e.hair, colors.hair));
-  const hairLayer = hairClip
-    ? `<defs><clipPath id="underhat"><path d="${hairClip}"/></clipPath></defs><g clip-path="url(#underhat)">${hairInner}</g>`
+  const eyeArt = coloredEyes(parts.get('translate(76 90)') ?? '', eyeShape, colors.eye);
+  // Tears stay on the cheek when eyelids close or the character glances.
+  const tear = eyeShape === 'cry' ? eyeArt.match(/^<path [^>]+\/>/)?.[0] ?? '' : '';
+  const eyes = anchor('eyes', 140, 112, anchor('blink', 140, 112,
+    translated(84, 90, eyeArt.slice(tear.length)) + lashesOverlay(makeup, fem, eyeShape)));
+  const browArt = (parts.get('translate(76 82)') ?? '').replace('fill="#DADADA"', `fill="${colors.hair}"`);
+  const face = `<path d="${HEAD}" fill="${colors.skin}"/>`
+    + translated(57, 72, parts.get('translate(49 72)') ?? '')
+    + anchor('mouth', 140, 155, translated(86, 134, parts.get('translate(78 134)') ?? ''))
+    + translated(112, 122, parts.get('translate(104 122)') ?? '')
+    + eyes + anchor('brows', 140, 99, translated(84, 82, browArt));
+
+  const hairInner = translated(7, 0, parts.get('translate(-1)') ?? '') + hairOverlay(e.hair, colors.hair);
+  const hatArt = winter ? translated(7, 0, diceBearParts({ ...options, top: [winter], topProbability: 100, hatColor: [hex(colors.outfit)] }).get('translate(-1)') ?? '') : headgearOverlay(visibleHead);
+  const hat = fitHeadgear(visibleHead, e.hair, hatArt);
+  const hair = hat.clip
+    ? `<defs><clipPath id="underhat"><path d="${hat.clip}"/></clipPath></defs><g clip-path="url(#underhat)">${hairInner}</g>`
     : hairInner;
 
-  // Keep the archetype pin; its older full-chest signatures would obscure the new tailoring.
-  const accessories = tailored
-    ? `<g transform="translate(23 75) scale(.73)">${pinOverlay(type)}</g>`
-    : type.signature + pinOverlay(type);
-  const chest = outfitOverlay(e.outfit, colors.outfit, e.pattern) + accessories + heldOverlay(e.held, colors.skin);
-  const layers = (type.emblem ?? '')
-    + part('torso', backpackBehind(e.held))
-    // Keep the skin behind the clothes; the two head layers share the same transform.
-    + part('head', wrap(raw.slice(w, c)))
-    + part('torso', torso)
-    + part('head', face + hairLayer + wrap(raw.slice(r, end)))
-    + part('torso', chest)
-    + part('head', eyewearOverlay(e.eyes) + placedHeadgear(e.head, e.hair));
-
-  return `${avatar.slice(0, open)}<defs><clipPath id="card"><rect width="280" height="280" rx="48"/></clipPath></defs><g clip-path="url(#card)">${BACKDROPS[e.backdrop ?? 'none'] ?? type.backdrop}${layers}</g></svg>`;
+  const layers: Record<typeof PORTRAIT_LAYERS[number], string> = {
+    backdrop: (BACKDROPS[e.backdrop ?? 'none'] ?? type.backdrop) + (animate && e.backdrop === 'bdmatrix' ? RAIN : '') + (type.emblem ?? ''),
+    glow: glowOverlay(e.glow ?? 'none', animate),
+    back: backpackBehind(e.held),
+    body: `<path d="${BODY}" fill="${colors.skin}"/>`,
+    outfit,
+    neck: e.outfit === 'turtleneck' ? '' : NECK_SHADOW,
+    face,
+    'face-marks': ageOverlay(Number(e.age ?? 0)) + faceMarkOverlay(e.faceMark, colors.skin) + blushOverlay(makeup)
+      + translated(84, 90, tear) + earringsOverlay(e.earrings ?? 'none'),
+    hair,
+    eyewear: translated(70, 42, parts.get('translate(62 42)') ?? '') + eyewearOverlay(e.eyes),
+    headgear: hat.svg,
+    held: heldOverlay(e.held, colors.skin),
+    frame: frameOverlay(e.frame ?? 'none', animate),
+  };
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 280" fill="none">'
+    + '<metadata>Portrait artwork based on Avataaars by Pablo Stanley (https://avataaars.com/).</metadata>'
+    + '<defs><clipPath id="card"><rect width="280" height="280" rx="48"/></clipPath></defs><g clip-path="url(#card)">'
+    + PORTRAIT_LAYERS.map((layer) => `<g data-layer="${layer}">${layers[layer]}</g>`).join('') + '</g></svg>';
 }

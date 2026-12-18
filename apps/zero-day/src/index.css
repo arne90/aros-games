@@ -147,3 +147,22 @@
   .zd-lobby-icon, .zd-lobby-signal, .zd-lobby-tagline, .zd-result-shake { animation: none; }
   .zd-lobby-scan, .zd-crt-overlay { display: none; }
 }
+
+/* Slow-voter pulse, nudges and narrator. */
+@keyframes zd-waiting-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(251 191 36 / .5); opacity: 1; }
+  60% { box-shadow: 0 0 0 4px rgb(251 191 36 / 0); opacity: .45; }
+}
+.zd-waiting-pulse { animation: zd-waiting-pulse 1.8s ease-out infinite; }
+@keyframes zd-nudge-shake {
+  0%, 100% { transform: none; }
+  15% { transform: translateX(-7px) rotate(-1deg); }
+  30% { transform: translateX(6px) rotate(1deg); }
+  45% { transform: translateX(-5px); }
+  60% { transform: translateX(4px); }
+  80% { transform: translateX(-2px); }
+}
+.zd-nudge-shake { animation: zd-nudge-shake .5s ease-in-out both; }
+@media (prefers-reduced-motion: reduce) {
+  .zd-waiting-pulse, .zd-nudge-shake { animation: none; }
+}
