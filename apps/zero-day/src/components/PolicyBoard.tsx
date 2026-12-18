@@ -53,7 +53,7 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
     return p ? POWER_UI[p] : null;
   });
   return (
-    <div className={`${t.panel} border rounded-2xl p-4 sm:p-5`}>
+    <div className={`${t.panel} border rounded-xl p-2 sm:p-2.5`}>
       <Track
         label={`Security Patches — ${g.patchCount}/${TOTAL_PATCH}`}
         count={g.patchCount}
@@ -66,7 +66,7 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
         icon={<ShieldCheck className="w-4 h-4" />}
         slots={Array.from({ length: TOTAL_PATCH }, (_, i) => i === TOTAL_PATCH - 1 ? { icon: <ShieldCheck className="w-3.5 h-3.5" />, label: 'Secured' } : null)}
       />
-      <div className="h-3" />
+      <div className="h-1.5" />
       <Track
         label={`Zero-Day Exploits — ${g.exploitCount}/${TOTAL_EXPLOIT}`}
         count={g.exploitCount}
@@ -80,15 +80,13 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
         slots={exploitSlots}
         marker={3}
       />
-      <div className={`mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl border border-white/15 bg-black/25 px-3 py-2 text-sm ${t.textDim}`}>
+      <div className={`mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-black/25 px-2 py-1 text-xs ${t.textDim}`}>
         <VoteTracker fails={g.failCount} pulse={failedPulse} dim={t.textDim} accentBg={t.accentBg} />
+        {g.exploitCount >= 3 && (
+          <span className={`text-red-300 ${danger ? 'animate-zd-danger' : ''}`} title="If the Root is elected Architect now, the Black Hats win.">Root election wins for Black Hats</span>
+        )}
+        {g.vetoUnlocked && <span className={t.accent} title="Architects can scrap a hand.">Veto unlocked</span>}
       </div>
-      {g.exploitCount >= 3 && (
-        <div className={`mt-2 text-xs text-red-300 ${danger ? 'animate-zd-danger' : ''}`}>Danger zone: if the Root is elected Architect now, the Black Hats win.</div>
-      )}
-      {g.vetoUnlocked && (
-        <div className={`mt-2 text-xs ${t.accent}`}>Veto power is unlocked — Architects can scrap a hand.</div>
-      )}
     </div>
   );
 }
@@ -99,11 +97,11 @@ function Track({ label, count, stampFrom, flash, total, color, iconColor, textCo
 }) {
   return (
     <div>
-      <div className="flex items-center gap-2 text-sm font-semibold mb-1.5">
+      <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold mb-1">
         <span className={iconColor}>{icon}</span>
         <span className={textColor}>{label}</span>
       </div>
-      <div className="flex gap-1.5">
+      <div className="flex gap-1">
         {Array.from({ length: total }).map((_, i) => {
           const filled = i < count;
           const slot = slots[i];
@@ -112,7 +110,7 @@ function Track({ label, count, stampFrom, flash, total, color, iconColor, textCo
               key={i}
               title={slot?.label}
               data-policy-slot={filled ? undefined : marker === undefined ? 'white' : 'black'}
-              className={`relative h-10 sm:h-12 lg:h-16 flex-1 rounded-lg border flex flex-col items-center justify-center gap-0.5 ${
+              className={`relative h-9 flex-1 min-w-0 rounded-md border flex flex-col items-center justify-center ${
                 filled ? `${color} border-transparent shadow-lg ${i >= stampFrom ? 'animate-zd-stamp' : ''}` : 'border-white/10 bg-black/30'
               } ${marker !== undefined && i === marker ? 'ml-1' : ''}`}
             >
@@ -124,7 +122,7 @@ function Track({ label, count, stampFrom, flash, total, color, iconColor, textCo
               ) : slot ? (
                 <>
                   <span className="text-white/40">{slot.icon}</span>
-                  <span className="hidden sm:block text-[9px] lg:text-[10px] uppercase tracking-wide text-white/40 font-semibold">{slot.label}</span>
+                  <span className="max-w-full truncate px-0.5 text-[9px] leading-none uppercase tracking-tight text-white/55 font-semibold">{slot.label}</span>
                 </>
               ) : null}
             </div>
@@ -152,7 +150,7 @@ function VoteTracker({ fails, pulse, dim, accentBg }: {
           )}
         </span>
       ))}
-      <span className={dim}>At 3, the top card is enacted (Chaos).</span>
+      <span title="At three failed votes, enact the top card of the deck." className={dim}>At 3: Chaos</span>
     </>
   );
 }
@@ -164,7 +162,7 @@ export function PolicyCard({ side, faceDown, onClick, selected, size = 'md' }: {
   selected?: boolean;
   size?: 'sm' | 'md' | 'lg';
 }) {
-  const dims = size === 'lg' ? 'w-[clamp(4rem,24vw,6rem)] h-32 sm:h-36' : size === 'sm' ? 'w-14 h-20' : 'w-[72px] h-28';
+  const dims = size === 'lg' ? 'w-[clamp(3.5rem,20vw,5rem)] h-[104px] sm:h-28' : size === 'sm' ? 'w-14 h-20' : 'w-[72px] h-28';
   const isWhite = side === 'white';
   return (
     <button

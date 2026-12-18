@@ -166,3 +166,122 @@
 @media (prefers-reduced-motion: reduce) {
   .zd-waiting-pulse, .zd-nudge-shake { animation: none; }
 }
+
+/* Keep the public table and private controls in the same regions as phases change. */
+.zd-table-shell {
+  --zd-header-height: 3.25rem;
+  --zd-dock-inset: 0px;
+  --zd-leadership-height: 3.5rem;
+  --zd-table-gap: .625rem;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding: 0 .625rem calc(.75rem + var(--zd-dock-inset));
+}
+.zd-table-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  height: var(--zd-header-height);
+  margin: 0 -.625rem var(--zd-table-gap);
+  padding-inline: .625rem;
+  border-bottom: 1px solid rgb(255 255 255 / .1);
+}
+html:has(.zd-table-shell) { scroll-padding-top: 4rem; }
+.zd-table-shell :is(button, summary, [tabindex]):focus-visible {
+  outline: 2px solid #67e8f9;
+  outline-offset: 2px;
+}
+.zd-table-grid {
+  display: grid;
+  gap: var(--zd-table-gap);
+  margin-top: var(--zd-table-gap);
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "board" "narrator" "seats" "log" "action";
+}
+.zd-table-main, .zd-table-rail { display: contents; }
+.zd-table-board { grid-area: board; }
+.zd-table-narrator { grid-area: narrator; }
+.zd-table-seats { grid-area: seats; }
+.zd-table-log { grid-area: log; }
+.zd-table-action {
+  grid-area: action;
+  position: sticky;
+  bottom: var(--zd-dock-inset);
+  z-index: 25;
+  padding: .5rem .625rem max(.625rem, env(safe-area-inset-bottom));
+  max-height: 48dvh;
+  overflow: auto;
+  border: 1px solid rgb(255 255 255 / .15);
+  border-radius: .875rem;
+  box-shadow: 0 -7px 25px rgb(0 0 0 / .32);
+}
+.zd-table-heading {
+  margin-bottom: .4375rem;
+  font-size: .6875rem;
+  line-height: 1rem;
+  font-weight: 700;
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: #b6c2d5;
+}
+.zd-table-grid[data-phase="game_over"] {
+  grid-template-areas: "action" "board" "seats" "log";
+}
+.zd-table-grid[data-phase="game_over"] .zd-table-action {
+  position: static;
+  max-height: none;
+  overflow: visible;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+@media (max-width: 759px) and (min-height: 521px) {
+  .zd-table-grid:not([data-phase="game_over"]) :is(.zd-table-seats button, .zd-table-log [tabindex]) {
+    scroll-margin-bottom: min(17rem, 42dvh);
+  }
+}
+@media (max-height: 520px) {
+  .zd-table-action { position: static; max-height: none; overflow: visible; }
+}
+@media (min-width: 760px) {
+  .zd-table-shell { --zd-table-gap: .75rem; padding-inline: 1rem; }
+  .zd-table-header { margin-inline: -1rem; padding-inline: 1rem; }
+  .zd-table-grid, .zd-table-grid[data-phase="game_over"] {
+    grid-template-columns: minmax(0, 1fr) clamp(17.5rem, 27vw, 22.5rem);
+    grid-template-areas: "main rail";
+    align-items: start;
+    column-gap: 1rem;
+  }
+  .zd-table-main, .zd-table-rail { display: grid; min-width: 0; gap: var(--zd-table-gap); }
+  .zd-table-main { grid-area: main; }
+  .zd-table-main > *, .zd-table-rail > * { grid-area: auto; }
+  .zd-table-rail { grid-area: rail; position: sticky; top: calc(var(--zd-header-height) + var(--zd-leadership-height) + 2 * var(--zd-table-gap)); }
+  .zd-table-action, .zd-table-grid[data-phase="game_over"] .zd-table-action {
+    position: relative;
+    bottom: auto;
+    min-height: 16.5rem;
+    max-height: max(16.5rem, calc(100dvh - 21rem - var(--zd-dock-inset)));
+    overflow: auto;
+    background: transparent;
+    padding: 2px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .zd-table-grid[data-phase="game_over"] .zd-table-rail { position: static; }
+  .zd-table-grid[data-phase="game_over"] .zd-table-action { max-height: none; overflow: visible; }
+}
+/* Firebase's local-only warning is fixed. Keep it visible without covering the dock. */
+body:has(.zd-table-shell) > .firebase-emulator-warning {
+  box-sizing: border-box;
+  height: 24px;
+  padding: 2px 4px !important;
+  font-size: 11px;
+  line-height: 18px;
+}
+body:has(> .firebase-emulator-warning) .zd-table-shell { --zd-dock-inset: 24px; }

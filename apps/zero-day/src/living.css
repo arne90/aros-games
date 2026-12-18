@@ -5,8 +5,17 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* A blink is a hard swap between the open artwork and the untinted lids. Easing
+     would cross-fade them, letting the squashed coloured iris show over the lids. */
   .zd-live-portrait[data-live] .zd-blink {
-    animation: var(--zd-blink-name) var(--zd-blink-period) ease-in-out var(--zd-blink-delay) infinite;
+    animation: var(--zd-blink-name) var(--zd-blink-period) step-end var(--zd-blink-delay) infinite;
+  }
+
+  /* Use the same timing for the open artwork and its untinted closed lids. */
+  .zd-blink-lids {
+    --zd-blink-rest-opacity: 0;
+    --zd-blink-closed-opacity: 1;
+    --zd-blink-closed-transform: none;
   }
 
   .zd-live-portrait[data-live] .zd-eyes {
@@ -15,8 +24,8 @@
 
   .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes {
     animation: none;
-    /* Hand, vote and veto panels are above the seats on phones and to the left on desktop. */
-    transform: translate(0, -4px);
+    /* On phones the action dock sits below the seats; on wider screens the action rail is to the right. */
+    transform: translate(0, 4px);
   }
 
   .zd-seat-grid[data-gaze='seats'] { --zd-seat-gaze: translateX(4px); }
@@ -29,14 +38,9 @@
     transform: translateY(4px);
   }
 
-  @media (min-width: 640px) and (max-width: 1023px) {
-    .zd-seat-grid[data-gaze='seats'] > :nth-child(n) { --zd-seat-gaze: translateX(4px); }
-    .zd-seat-grid[data-gaze='seats'] > :nth-child(3n) { --zd-seat-gaze: translateX(-4px); }
-  }
-
-  @media (min-width: 1024px) {
+  @media (min-width: 760px) {
     .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes,
-    .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes { transform: translateX(-4px); }
+    .zd-seat-grid[data-gaze='peek'] .zd-live-portrait[data-live][data-mood='focused'] .zd-eyes { transform: translateX(4px); }
   }
 
   .zd-live-portrait[data-live] :is([data-layer='face'], [data-layer='face-marks'], [data-layer='hair'], [data-layer='eyewear'], [data-layer='headgear'], [data-layer='neck']) {
@@ -55,14 +59,14 @@
 }
 
 @keyframes zd-portrait-blink {
-  0%, 46%, 48.4%, 100% { transform: none; }
-  47.2% { transform: scaleY(0.1); }
+  0%, 46%, 48.4%, 100% { transform: none; opacity: var(--zd-blink-rest-opacity, 1); }
+  47.2% { transform: var(--zd-blink-closed-transform, scaleY(0.1)); opacity: var(--zd-blink-closed-opacity, 0); }
 }
 
 /* A two-cycle pattern: an ordinary blink and a later pair of quick blinks. */
 @keyframes zd-portrait-double-blink {
-  0%, 23%, 24.2%, 73%, 74.2%, 75.1%, 76.3%, 100% { transform: none; }
-  23.6%, 73.6%, 75.7% { transform: scaleY(0.1); }
+  0%, 23%, 24.2%, 73%, 74.2%, 75.1%, 76.3%, 100% { transform: none; opacity: var(--zd-blink-rest-opacity, 1); }
+  23.6%, 73.6%, 75.7% { transform: var(--zd-blink-closed-transform, scaleY(0.1)); opacity: var(--zd-blink-closed-opacity, 0); }
 }
 
 @keyframes zd-portrait-glance {

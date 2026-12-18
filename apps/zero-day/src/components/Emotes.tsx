@@ -64,7 +64,8 @@ export function EmoteBar({ onEmote, disabled = false }: { onEmote: (id: string) 
 
 export function EmoteFloats({ floats }: { floats: Float[] }) {
   return (
-    <div className="pointer-events-none fixed bottom-20 right-6 z-40 flex flex-col gap-2 items-end">
+    // Top-right under the header, so on phones the floats never sit over the sticky action dock.
+    <div className="pointer-events-none fixed top-16 right-4 z-40 flex flex-col gap-2 items-end sm:right-6">
       {floats.map((f) => (
         <div key={f.key} className="emote-float bg-slate-900/90 border border-white/20 rounded-full px-3 py-1.5 text-lg shadow-xl">
           {f.glyph} <span className="text-xs text-slate-300 ml-1">{f.from}</span>

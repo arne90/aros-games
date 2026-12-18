@@ -151,21 +151,27 @@ export function useNarrationBanner(g: GameView | undefined): NarrationEntry | nu
 export function NarratorBanner({ line }: { line: NarrationEntry | null }) {
   const reduced = useReducedMotion();
   return (
-    <div role="status" aria-live="polite" className="h-28 sm:h-20">
-      {line && (
+    <div role="status" aria-live="polite" className="min-h-14 sm:min-h-12">
+      {line ? (
         <motion.div
           key={line.id}
-          initial={reduced ? { opacity: 0.4 } : { opacity: 0, y: -6 }}
+          initial={reduced ? { opacity: 0.4 } : { opacity: 0, y: -4 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.25, ease: 'easeOut' }}
-          className="flex items-start gap-3 rounded-2xl border border-violet-400/30 bg-violet-500/10 px-4 py-3 text-violet-100"
+          title={line.text}
+          className="flex h-full min-h-14 items-center gap-2 rounded-xl py-1.5 sm:min-h-12 border border-violet-400/30 bg-violet-500/10 px-3 text-violet-100"
         >
-          <ScrollText className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
-          <div className="min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-violet-300">Narrator</div>
-            <p className="text-sm italic leading-snug">{line.text}</p>
-          </div>
+          <ScrollText className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
+          <p className="min-w-0 line-clamp-4 sm:line-clamp-2 text-xs italic leading-snug sm:text-sm">
+            <span className="mr-1 text-[10px] font-bold not-italic uppercase tracking-[0.18em] text-violet-300">Narrator</span>
+            {line.text}
+          </p>
         </motion.div>
+      ) : (
+        <div aria-hidden="true" className="flex h-full items-center gap-2 rounded-xl border border-white/10 px-3 text-xs italic text-slate-400">
+          <ScrollText className="h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
+          The narrator is watching...
+        </div>
       )}
     </div>
   );

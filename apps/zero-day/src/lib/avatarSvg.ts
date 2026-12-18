@@ -146,48 +146,52 @@ function lashesOverlay(makeup: string, fem: boolean, eyeShape: string): string {
 }
 
 // Coordinates are in the eye group's own space (translated by 84, 90).
-// Side and squint pupils are cut by the lids: clip the colour to DiceBear's path.
-const PUPILS: Record<string, readonly [side: 0 | 1, x: number, y: number][]> = {
-  default: [[0, 30, 22], [1, 82, 22]],
-  surprised: [[0, 30, 22], [1, 82, 22]],
-  cry: [[0, 30, 22], [1, 82, 22]],
-  eyeRoll: [[0, 30, 14], [1, 82, 14]],
-  wink: [[0, 30, 22]],
-  winkWacky: [[1, 82, 22]],
-  side: [[0, 32, 24], [1, 90, 24]],
-  squint: [[0, 30, 23], [1, 82, 23]],
+// Tuple index 0 is the eye on the viewer's left, matching the wardrobe picker.
+type Pupil = readonly [side: 0 | 1, x: number, y: number, irisRadius: number];
+const DOT_EYES = [[0, 30, 22, 6.1], [1, 82, 22, 6.1]] as const;
+const PUPILS: Record<string, readonly Pupil[]> = {
+  default: DOT_EYES,
+  cry: DOT_EYES,
+  surprised: [[0, 30, 22, 6.8], [1, 82, 22, 6.8]],
+  eyeRoll: [[0, 30, 14, 6.4], [1, 82, 14, 6.4]],
+  wink: [DOT_EYES[0]],
+  winkWacky: [[1, 82, 22, 6.6]],
+  side: [[0, 32, 24, 5.7], [1, 90, 24, 5.7]],
+  squint: [[0, 30, 23, 6.2], [1, 82, 23, 6.2]],
 };
 type EyeTint = string | readonly [string, string];
 
-// Avataaars packs symmetrical eyes into one path. Preserve the authored
-// contours, but split the subpaths so each eye can take its own tint.
-function tintEyePair(eyes: string, colors: readonly [string, string], opacity: number): string {
-  return eyes.replace(/<path ([^>]*?)d="([^"]+)"[^>]*\/>/, (tag: string, attrs: string, d: string) => {
-    const paths = d.split(/Z(?=M)/);
-    if (paths.length !== 2) return tag;
-    return paths.map((path, i) => `<path ${attrs}d="${i === 0 ? path + 'Z' : path}" fill="${colors[i]}" stroke="#15131b" stroke-width="0.8" opacity="${opacity}"/>`).join('');
-  });
+// The white and the pupil are separate SVG elements on these shapes. Side-eye
+// instead combines the pupil with the lid, so retain that path under the iris.
+function coloredEyes(raw: string, shape: string, pupils: readonly Pupil[], tint: EyeTint | undefined): string {
+  if (!tint || !raw) return raw;
+  const colors: readonly [string, string] = typeof tint === 'string' ? [tint, tint] : tint;
+  const hasWhites = shape === 'surprised' || shape === 'eyeRoll' || shape === 'squint' || shape === 'winkWacky';
+  const base = hasWhites ? svgChildren(raw)[0]?.tag ?? '' : shape === 'side' ? raw : '';
+  const irises = pupils.map(([side, x, y, r]) => `<g class="zd-iris"><circle cx="${x}" cy="${y}" r="${r}" fill="${colors[side]}" stroke="#15131b" stroke-width="0.85"/><circle cx="${x}" cy="${y}" r="${r * 0.45}" fill="#12121b"/><circle cx="${x - 1.4}" cy="${y - 1.65}" r="1.05" fill="#fff" opacity="0.94"/></g>`).join('');
+  return base + (base
+    ? `<defs><clipPath id="iris-shape">${base}</clipPath></defs><g clip-path="url(#iris-shape)">${irises}</g>`
+    : irises);
 }
 
-function coloredEyes(raw: string, shape: string, tint: EyeTint | undefined): string {
-  if (!tint) return raw;
-  const colors: readonly [string, string] = typeof tint === 'string' ? [tint, tint] : tint;
-  if (shape === 'hearts' || shape === 'xDizzy' || shape === 'closed' || shape === 'happy') {
-    return tintEyePair(raw, colors, shape === 'hearts' ? 0.96 : 0.8);
+// Keep the already-closed half of a wink out of the blink animation.
+function splitWink(raw: string, shape: string) {
+  if (shape === 'wink') {
+    const group = svgChildren(raw)[0];
+    if (group) {
+      const [open, lid] = svgChildren(group.inner);
+      if (open && lid) return { open: group.tag + open.tag + '</g>', lid: group.tag + lid.tag + '</g>' };
+    }
+  } else if (shape === 'winkWacky') {
+    const [white, open, lid] = svgChildren(raw);
+    if (white && open && lid) return { open: white.tag + open.tag, lid: lid.tag };
   }
-  if (shape === 'cry') {
-    raw = raw.replace('fill="#92D9FF"', `fill="${colors[0]}" fill-opacity="0.65" stroke="#e0f2fe" stroke-opacity="0.7" stroke-width="0.9"`);
-  }
-  const pupils = PUPILS[shape];
-  if (!pupils) return raw;
-  const irises = pupils.map(([side, x, y]) => `<circle cx="${x}" cy="${y}" r="5.9" fill="${colors[side]}" stroke="#15131b" stroke-opacity="0.75" stroke-width="1"/><circle cx="${x + 0.3}" cy="${y + 0.2}" r="2.65" fill="#12121b"/><circle cx="${x - 1.65}" cy="${y - 1.9}" r="1.25" fill="#fff" opacity="0.94"/>`).join('');
-  const clip = (shape === 'side' || shape === 'squint')
-    ? [...raw.matchAll(/<path d="([^"]+)"/g)].pop()?.[1]
-    : undefined;
-  const treatment = clip
-    ? `<defs><clipPath id="iris-shape"><path d="${clip}"/></clipPath></defs><g clip-path="url(#iris-shape)">${irises}</g>`
-    : irises;
-  return raw + treatment;
+  return { open: raw, lid: '' };
+}
+
+function blinkLids(pupils: readonly Pupil[]): string {
+  const paths = pupils.map(([side]) => `M${side === 0 ? 20 : 72} 22q10 7 20 0`).join('');
+  return `<path d="${paths}" stroke="#000" stroke-opacity=".6" stroke-width="2.8" stroke-linecap="round"/>`;
 }
 
 function faceMarkOverlay(mark: string | undefined, skin: string): string {
@@ -715,11 +719,18 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     // Keep the pin; older full-chest signatures would obscure the new tailoring.
     + (tailored ? `<g transform="translate(23 75) scale(.73)">${pinOverlay(type)}</g>` : type.signature + pinOverlay(type));
 
-  const eyeArt = coloredEyes(parts.get('translate(76 90)') ?? '', eyeShape, colors.eye);
+  const rawEyes = parts.get('translate(76 90)') ?? '';
   // Tears stay on the cheek when eyelids close or the character glances.
-  const tear = eyeShape === 'cry' ? eyeArt.match(/^<path [^>]+\/>/)?.[0] ?? '' : '';
-  const eyes = anchor('eyes', 140, 112, anchor('blink', 140, 112,
-    translated(84, 90, eyeArt.slice(tear.length)) + lashesOverlay(makeup, fem, eyeShape)));
+  const tear = eyeShape === 'cry' ? rawEyes.match(/^<path [^>]+\/>/)?.[0] ?? '' : '';
+  const { open, lid } = splitWink(rawEyes.slice(tear.length), eyeShape);
+  const pupils = PUPILS[eyeShape];
+  const eyeArt = translated(84, 90, pupils ? coloredEyes(open, eyeShape, pupils, colors.eye) : open)
+    + lashesOverlay(makeup, fem, eyeShape);
+  const blink = pupils
+    ? anchor('blink', 140, 112, eyeArt)
+      + `<g class="zd-blink zd-blink-lids" opacity="0">${translated(84, 90, blinkLids(pupils))}</g>`
+    : eyeArt;
+  const eyes = anchor('eyes', 140, 112, blink + (lid ? translated(84, 90, lid) : ''));
   const browArt = (parts.get('translate(76 82)') ?? '').replace('fill="#DADADA"', `fill="${colors.hair}"`);
   const face = `<path d="${HEAD}" fill="${colors.skin}"/>`
     + translated(57, 72, parts.get('translate(49 72)') ?? '')
