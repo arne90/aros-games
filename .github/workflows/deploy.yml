@@ -2,9 +2,9 @@ name: Deploy
 
 # A merge to main ships everything. Order:
 #   checks  -> the same CI as pull requests
-#   prepare -> fail fast: required secrets present, website deploy key works, client builds with real config
+#   prepare -> fail fast: required secrets present, hub and client build with real config
 #   server  -> Cloud Function + Firestore rules
-#   site    -> commit the prepared client into the website repo, which Netlify publishes
+#   hosting -> Firebase Hosting (games.aros.com.co)
 # Nothing is deployed unless checks and prepare pass, so a missing secret can't ship a broken game.
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   prepare:
-    name: Preflight and build client
+    name: Preflight and build site
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -35,7 +35,6 @@ jobs:
       - name: Check required secrets
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          SITE_DEPLOY_KEY: ${{ secrets.SITE_DEPLOY_KEY }}
           VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
           VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
@@ -44,29 +43,18 @@ jobs:
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
         run: |
           missing=0
-          for v in FIREBASE_SERVICE_ACCOUNT SITE_DEPLOY_KEY VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN \
+          for v in FIREBASE_SERVICE_ACCOUNT VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN \
                    VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
             if [ -z "${!v}" ]; then
               echo "::error::Missing repository secret $v (Settings → Secrets and variables → Actions). See README 'One-time CI setup'."
               missing=1
             fi
           done
-          exit $missing
-
-      - name: Check website deploy key
-        env:
-          SITE_DEPLOY_KEY: ${{ secrets.SITE_DEPLOY_KEY }}
-        run: |
-          mkdir -p ~/.ssh
-          printf '%s\n' "$SITE_DEPLOY_KEY" > ~/.ssh/site_key
-          chmod 600 ~/.ssh/site_key
-          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-          if ! GIT_SSH_COMMAND="ssh -i ~/.ssh/site_key -o IdentitiesOnly=yes" \
-               git ls-remote --exit-code git@github.com:arne90/aros-it-consulting-as.git master >/dev/null; then
-            echo "::error::SITE_DEPLOY_KEY cannot read arne90/aros-it-consulting-as. Add its public key there under Settings → Deploy keys (with write access)."
-            exit 1
+          if [ -n "$VITE_FIREBASE_AUTH_DOMAIN" ] && [ "$VITE_FIREBASE_AUTH_DOMAIN" != games.aros.com.co ]; then
+            echo "::error::Set VITE_FIREBASE_AUTH_DOMAIN to games.aros.com.co before deploying. See README 'One-time setup'."
+            missing=1
           fi
-          rm -f ~/.ssh/site_key
+          exit "$missing"
 
       - uses: actions/checkout@v5
 
@@ -79,8 +67,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build client (production config)
-        run: npm run build:zero-day
+      - name: Build hub and game client (production config)
+        run: npm run build
         env:
           VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
@@ -92,16 +80,19 @@ jobs:
       - name: Verify the build contains the Firebase config
         env:
           VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
         run: |
-          if ! grep -rqF "$VITE_FIREBASE_PROJECT_ID" apps/zero-day/dist/assets; then
-            echo "::error::The client build does not contain the Firebase project id; refusing to publish."
-            exit 1
-          fi
+          for value in "$VITE_FIREBASE_PROJECT_ID" "$VITE_FIREBASE_APP_ID"; do
+            if ! grep -rqF -- "$value" hosting/zero-day/assets; then
+              echo "::error::The client build does not contain the Firebase project or app id; refusing to publish."
+              exit 1
+            fi
+          done
 
       - uses: actions/upload-artifact@v7
         with:
-          name: zero-day-client
-          path: apps/zero-day/dist
+          name: hosting
+          path: hosting
           retention-days: 7
 
   server:
@@ -135,36 +126,40 @@ jobs:
       - name: Deploy Cloud Function and Firestore rules
         run: npx --no-install firebase deploy --only functions,firestore:rules --project aros-games --non-interactive --force
 
-  site:
-    name: Publish client to website
+  hosting:
+    name: Deploy hosting
     needs: server
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
 
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
       - uses: actions/download-artifact@v8
         with:
-          name: zero-day-client
-          path: client-dist
+          name: hosting
+          path: hosting
 
-      - name: Check out website repo
-        uses: actions/checkout@v5
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
         with:
-          repository: arne90/aros-it-consulting-as
-          ref: master
-          path: site
-          ssh-key: ${{ secrets.SITE_DEPLOY_KEY }}
-          persist-credentials: true
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
-      - name: Publish build into website repo
-        env:
-          COMMIT_TITLE: ${{ github.event.head_commit.message }}
+      - name: Deploy to Firebase Hosting
+        run: npx --no-install firebase deploy --only hosting --project aros-games --non-interactive
+
+      - name: Summary
         run: |
-          title="$(printf '%s' "$COMMIT_TITLE" | head -n1)"
-          scripts/publish-site.sh client-dist site "Deploy Zero Day ${GITHUB_SHA::7}: ${title:-manual run}"
           {
-            echo "### Zero Day deployed"
+            echo "### Games deployed"
             echo "- Commit: \`${GITHUB_SHA::7}\`"
-            echo "- Game: https://aros.com.co/games/zero-day/ (live once Netlify finishes, ~1–3 min)"
+            echo "- Site: https://games.aros.com.co/"
           } >> "$GITHUB_STEP_SUMMARY"
