@@ -46,6 +46,7 @@ export const CACHE_TIERS = {
 
 export type CacheTier = keyof typeof CACHE_TIERS;
 export type CacheInventory = Record<CacheTier, number>;
+export const WELCOME_CACHE_TIER = 'leaked' satisfies CacheTier;
 export const CACHE_TIER_IDS = Object.keys(CACHE_TIERS) as CacheTier[];
 export const PITY_THRESHOLD = 8;
 export const CACHE_HISTORY_LIMIT = 20;
@@ -183,6 +184,7 @@ export const CATALOG: Item[] = [
   it('eyes', 'visor', 'Cyber Visor', 50),
   it('eyes', 'eyepatch', 'Eyepatch', 35),
   it('eyes', 'roundspecs', 'Round Specs', 0),
+  it('eyes', 'clearframes', 'Clear Frames', 0),
   it('eyes', 'wayfarers', 'Wayfarers', 20),
   it('eyes', 'retro', 'Retro Shades', 30),
   it('eyes', 'monocle', 'Monocle', 45),
@@ -191,6 +193,7 @@ export const CATALOG: Item[] = [
   it('outfit', 'hoodie', 'Hoodie', 0),
   it('outfit', 'scoop', 'Scoop Neck', 0),
   it('outfit', 'vneck', 'V-Neck', 0),
+  it('outfit', 'pockettee', 'Pocket Tee', 0),
   it('outfit', 'overall', 'Overalls', 15),
   it('outfit', 'blazer', 'Blazer', 30),
   it('outfit', 'tshirt', 'sudo Tee', 20),
@@ -217,10 +220,14 @@ export const CATALOG: Item[] = [
   it('outfit', 'leatherjacket', 'Black-Ice Leather', 200),
   // Outfit patterns and face marks can be equipped independently.
   it('pattern', 'none', 'No Pattern', 0),
+  it('pattern', 'microdots', 'Microdots', 0),
+  it('pattern', 'chevrons', 'Tonal Chevrons', 0),
   it('pattern', 'stripes', 'Signal Stripes', 30),
   it('pattern', 'camo', 'Urban Camo', 60),
   it('pattern', 'glitch', 'Glitch Weave', 100),
   it('faceMark', 'none', 'No Face Mark', 0),
+  it('faceMark', 'beautymark', 'Beauty Mark', 0),
+  it('faceMark', 'cheekstripe', 'Cheek Stripe', 0),
   it('faceMark', 'scar', 'Cheek Scar', 30),
   it('faceMark', 'freckles', 'Freckles', 30),
   it('faceMark', 'facepaint', 'Raid Face Paint', 60),
@@ -271,6 +278,31 @@ export const CATALOG: Item[] = [
   it('title', 'titlerevoker', 'Access Denied', 0, { rarity: 'epic', unlock: 'revoke_root' }),
   it('title', 'titleroot', 'Root of All Evil', 0, { rarity: 'epic', unlock: 'root_win' }),
   it('title', 'titlelegend', 'Zero Day Legend', 0, { rarity: 'legendary', unlock: 'win_10p' }),
+  it('title', 'titleseniorintern', 'Senior Intern', 0),
+  it('title', 'titlefullstack', 'Full-Stack', 30),
+  it('title', 'titleprompt', 'Prompt Engineer', 30),
+  it('title', 'titlerubberduck', 'Rubber Duck', 0),
+  it('title', 'titleworkslocal', 'Works on my machine', 25),
+  it('title', 'titlesysadmin', 'Sysadmin', 30),
+  it('title', 'titlesre', 'SRE On-Call', 40),
+  it('title', 'titlepentester', 'Pentester', 45),
+  it('title', 'titleredteam', 'Red Teamer', 45),
+  it('title', 'titleblueteam', 'Blue Teamer', 45),
+  it('title', 'titlelegacy', 'Legacy Maintainer', 50),
+  it('title', 'titlesocial', 'Social Engineer', 60),
+  it('title', 'titlebugbounty', 'Bug Bounty Hunter', 0, { rarity: 'rare', unlock: 'first_win' }),
+  it('title', 'titlestaff', 'Staff Engineer', 80),
+  it('title', 'titlelead', 'Tech Lead', 80),
+  it('title', 'titledevsecops', 'DevSecOps', 90),
+  it('title', 'titlekernelhacker', 'Kernel Hacker', 100),
+  it('title', 'titlecrypto', 'Cryptographer', 100),
+  it('title', 'titleincident', 'Incident Commander', 0, { rarity: 'epic', unlock: 'revoke_root' }),
+  it('title', 'titleprincipal', 'Principal Engineer', 160),
+  it('title', 'titlecto', 'CTO', 160),
+  it('title', 'titleciso', 'CISO', 160),
+  it('title', 'title10x', '10x Developer', 175),
+  it('title', 'titlezerocool', 'Zero Cool', 180),
+  it('title', 'titlerootaccess', 'Root Access', 0, { rarity: 'legendary', unlock: 'root_win' }),
   // glows: seat ring colour / effect
   it('glow', 'none', 'No Glow', 0),
   it('glow', 'glowgreen', 'Terminal Green', 25),
@@ -283,6 +315,7 @@ export const CATALOG: Item[] = [
   it('glow', 'glowalert', 'Incident Response', 0, { rarity: 'epic', unlock: 'revoke_root' }),
   // backdrops: override of the archetype backdrop scene
   it('backdrop', 'none', 'Default Scene', 0),
+  it('backdrop', 'bdworkbench', 'Workbench', 0),
   it('backdrop', 'bdgrid', 'Blueprint Grid', 30),
   it('backdrop', 'bdstars', 'Night Sky', 60),
   it('backdrop', 'bdserver', 'Server Room', 80),
@@ -333,6 +366,8 @@ export function rarityOf(id: string): Rarity {
 }
 /** Ids of free, non-achievement items (everyone owns these implicitly). */
 export const FREE_ITEMS = new Set(CATALOG.filter((i) => i.price === 0 && !i.unlock).map((i) => i.id));
+/** Free catalog items to seed on a fresh wallet; older wallets can wear them implicitly. */
+export const STARTER_ITEMS = [...FREE_ITEMS];
 /** Ids that only an achievement can grant. */
 export const UNLOCK_ITEMS = new Set(CATALOG.filter((i) => i.unlock).map((i) => i.id));
 export function isUnlockItem(id: string): boolean {
@@ -362,7 +397,7 @@ export const EYE_COLORS = ['brown', 'blue', 'green', 'hazel', 'gray', 'amber', '
 export const CLOTHING_GRAPHICS = ['bat', 'bear', 'cumbia', 'deer', 'diamond', 'hola', 'pizza', 'resist', 'skull', 'skullOutline'];
 
 /** Option fields on Equip besides the catalog layers: field -> allowed values. */
-export const OPTION_FIELDS: Record<string, string[]> = {
+export const OPTION_FIELDS = {
   skin: SKIN_TONES,
   hairTint: HAIR_TINTS,
   outfitTint: OUTFIT_TINTS,
@@ -379,7 +414,7 @@ export const OPTION_FIELDS: Record<string, string[]> = {
   earrings: ['none', 'studs', 'hoops', 'pearls'],
   age: ['0', '1', '2', '3', '4'],
   body: ['m', 'f'],
-};
+} satisfies Record<string, string[]>;
 
 export const LAYER_DEFAULTS: Record<Layer, string> = {
   base: 'generic', hair: 'short', head: 'none', eyes: 'none', outfit: 'hoodie', held: 'none', pattern: 'none', faceMark: 'none',
@@ -448,10 +483,10 @@ export interface Achievement {
 }
 
 export const ACHIEVEMENTS: Achievement[] = [
-  { id: 'first_win', label: 'First Win', description: 'Win a game', stat: 'wins', target: 1, unlocks: ['framebug', 'trophy'] },
+  { id: 'first_win', label: 'First Win', description: 'Win a game', stat: 'wins', target: 1, unlocks: ['framebug', 'trophy', 'titlebugbounty'] },
   { id: 'wins_5', label: 'Veteran Winner', description: 'Win 5 games', stat: 'wins', target: 5, unlocks: ['framelaurel'] },
-  { id: 'root_win', label: 'Win as Root', description: 'Win a game as the Root', stat: 'rootWins', target: 1, unlocks: ['frameroot', 'titleroot'] },
-  { id: 'revoke_root', label: 'Root Revoker', description: 'Revoke the Root', stat: 'rootRevokes', target: 1, unlocks: ['titlerevoker', 'glowalert'] },
+  { id: 'root_win', label: 'Win as Root', description: 'Win a game as the Root', stat: 'rootWins', target: 1, unlocks: ['frameroot', 'titleroot', 'titlerootaccess'] },
+  { id: 'revoke_root', label: 'Root Revoker', description: 'Revoke the Root', stat: 'rootRevokes', target: 1, unlocks: ['titlerevoker', 'glowalert', 'titleincident'] },
   { id: 'games_10', label: 'Regular', description: 'Play 10 games', stat: 'games', target: 10, unlocks: ['frameterminal', 'titlestandup'] },
   { id: 'games_25', label: 'Kernel Panic Survivor', description: 'Play 25 games', stat: 'games', target: 25, unlocks: ['titlekernel', 'glowember', 'bdcrt'] },
   { id: 'win_10p', label: 'Full House', description: 'Win a game at a 10-player table (no bots)', stat: 'bigWins', target: 1, unlocks: ['titlelegend'] },
@@ -515,7 +550,10 @@ export function grantGameRewards(
   const achievements = [...wallet.achievements, ...earned.map((entry) => entry.id)];
   const owned = new Set(wallet.owned);
   const newUnlocks: string[] = [];
-  for (const { unlocks } of earned) {
+  // Include prior achievements so newly added title rewards reach veteran wallets
+  // on their next finished game without awarding the achievement cache again.
+  const completed = new Set(achievements);
+  for (const { unlocks } of ACHIEVEMENTS.filter(({ id }) => completed.has(id))) {
     for (const id of unlocks) {
       if (owned.has(id)) continue;
       owned.add(id);

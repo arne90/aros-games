@@ -5,6 +5,8 @@
  */
 import { randomInt } from 'crypto';
 
+import { pickNarration, type NarratorMoment } from './stories';
+
 export type Side = 'white' | 'black';
 export type RoleKind = 'white' | 'black' | 'root';
 export type WinReason = 'patches' | 'root_locked_out' | 'exploits' | 'root_elected';
@@ -49,11 +51,34 @@ export interface State {
   powerTarget?: string | null;
   winner: 'white' | 'black' | null;
   winReason: WinReason | null;
+  story?: string | null;
+  narration?: { id: number; text: string; at: number }[];
+  nudges?: Record<string, NudgeEvent>;
   startedAt: number;
   phaseStartedAt?: number;
   everAfk?: string[];
   log: string[];
 }
+
+export interface NudgeEvent {
+  id: string;
+  from: string;
+  targetId: string;
+  at: number;
+  phaseStartedAt: number;
+  prompt: 'vote' | 'choice';
+}
+
+export const NUDGE_IDLE_MS = 20_000;
+export const NUDGE_COOLDOWN_MS = 15_000;
+export const NUDGE_VISIBLE_MS = 12_000;
+
+export function nudgeReady(now: number, waitingSince: number, lastNudgeAt?: number): boolean {
+  return now - waitingSince >= NUDGE_IDLE_MS && (lastNudgeAt === undefined || now - lastNudgeAt >= NUDGE_COOLDOWN_MS);
+}
+
+export type BlackBonus = -1 | 0 | 1;
+export const isBlackBonus = (value: unknown): value is BlackBonus => value === -1 || value === 0 || value === 1;
 
 export const MIN_PLAYERS = 5;
 export const MAX_PLAYERS = 10;
@@ -67,15 +92,58 @@ const ROLE_MIX: Record<number, { white: number; black: number }> = {
   10: { white: 6, black: 3 },
 };
 
+export function teamBalance(playerCount: number, requestedBonus: BlackBonus = 0) {
+  const mix = ROLE_MIX[playerCount];
+  if (!mix) throw new Error(`need ${MIN_PLAYERS}-${MAX_PLAYERS} players`);
+  const minBlackBonus = Math.max(-1, 1 - mix.black) as BlackBonus;
+  // White must strictly outnumber the combined Black Hats and Root.
+  const maxBlackBonus = Math.min(1, Math.floor((playerCount - 3) / 2) - mix.black) as BlackBonus;
+  const blackBonus = Math.max(minBlackBonus, Math.min(maxBlackBonus, requestedBonus)) as BlackBonus;
+  const black = mix.black + blackBonus;
+  return { minBlackBonus, maxBlackBonus, blackBonus, teamCounts: { white: playerCount - black - 1, black, root: 1 } };
+}
+
 export const TOTAL_PATCH = 5;
 export const TOTAL_EXPLOIT = 6;
 export const DECK_PATCH = 6;
 export const DECK_EXPLOIT = 11;
+export const MIN_EXPLOIT_BONUS = -2;
+export const MAX_EXPLOIT_BONUS = 2;
+export type ExploitBonus = -2 | -1 | 0 | 1 | 2;
 
-export function makeDeck(): Side[] {
+export function isExploitBonus(value: unknown): value is ExploitBonus {
+  return typeof value === 'number' && Number.isInteger(value) && value >= MIN_EXPLOIT_BONUS && value <= MAX_EXPLOIT_BONUS;
+}
+
+export function deckBalance(exploitBonus: ExploitBonus = 0) {
+  return {
+    exploitBonus,
+    minExploitBonus: MIN_EXPLOIT_BONUS,
+    maxExploitBonus: MAX_EXPLOIT_BONUS,
+    deckCounts: { exploit: DECK_EXPLOIT + exploitBonus, patch: DECK_PATCH },
+  };
+}
+
+export function suggestBalance(
+  history: readonly { winner: Side }[], winCount: number, handled: number,
+  balance: ReturnType<typeof teamBalance>, exploitBonus: ExploitBonus = 0,
+) {
+  const winner = history.at(-1)?.winner;
+  if (!winner || history.length < 3 || winCount - handled < 3 || !history.slice(-3).every((game) => game.winner === winner)) return null;
+  if (winner === 'black' && balance.blackBonus > balance.minBlackBonus) {
+    const blackBonus = (balance.blackBonus - 1) as BlackBonus;
+    return { id: `${winCount}:blackBonus:${blackBonus}`, winner, change: { blackBonus } };
+  }
+  const next = exploitBonus + (winner === 'white' ? 1 : -1);
+  if (!isExploitBonus(next)) return null;
+  return { id: `${winCount}:exploitBonus:${next}`, winner, change: { exploitBonus: next } };
+}
+
+export function makeDeck(exploitBonus: ExploitBonus = 0): Side[] {
   const deck: Side[] = [];
-  for (let i = 0; i < DECK_EXPLOIT; i++) deck.push('black');
-  for (let i = 0; i < DECK_PATCH; i++) deck.push('white');
+  const { deckCounts } = deckBalance(exploitBonus);
+  for (let i = 0; i < deckCounts.exploit; i++) deck.push('black');
+  for (let i = 0; i < deckCounts.patch; i++) deck.push('white');
   return shuffle(deck);
 }
 
@@ -88,13 +156,10 @@ export function shuffle<T>(arr: T[]): T[] {
   return out;
 }
 
-function dealRoles(playerIds: string[]): Record<string, RoleKind> {
-  const ids = shuffle(playerIds);
+function dealRoles(ids: string[], blackCount: number): Record<string, RoleKind> {
   const n = ids.length;
-  const mix = ROLE_MIX[n];
-  if (!mix) throw new Error(`unsupported player count: ${n}`);
   const kinds: RoleKind[] = [];
-  for (let i = 0; i < mix.black; i++) kinds.push('black');
+  for (let i = 0; i < blackCount; i++) kinds.push('black');
   kinds.push('root');
   while (kinds.length < n) kinds.push('white');
   const shuffledKinds = shuffle(kinds);
@@ -105,17 +170,16 @@ function dealRoles(playerIds: string[]): Record<string, RoleKind> {
   return roles;
 }
 
-export function startGame(playerIds: string[]): State {
-  if (playerIds.length < MIN_PLAYERS || playerIds.length > MAX_PLAYERS) {
-    throw new Error(`need ${MIN_PLAYERS}-${MAX_PLAYERS} players`);
-  }
+export function startGame(playerIds: string[], blackBonus: BlackBonus = 0, story: string | null = null, exploitBonus: ExploitBonus = 0): State {
+  const { teamCounts } = teamBalance(playerIds.length, blackBonus);
   const leadIdx = randomInt(playerIds.length);
+  const startedAt = Date.now();
   return {
-    deck: makeDeck(),
+    deck: makeDeck(exploitBonus),
     discard: [],
     patchCount: 0,
     exploitCount: 0,
-    roles: dealRoles(playerIds),
+    roles: dealRoles(playerIds, teamCounts.black),
     order: [...playerIds],
     dead: [],
     leadIdx,
@@ -133,7 +197,9 @@ export function startGame(playerIds: string[]): State {
     lastInvestigation: null,
     winner: null,
     winReason: null,
-    startedAt: Date.now(),
+    story,
+    startedAt,
+    phaseStartedAt: startedAt,
     everAfk: [],
     log: ['Connection established. The first Team Lead takes the chair.'],
   };
@@ -204,4 +270,12 @@ export function nextLeadSeat(state: State, fromIdx: number): number {
 export function log(state: State, msg: string) {
   state.log.push(msg);
   if (state.log.length > 60) state.log = state.log.slice(-60);
+}
+
+export function narrate(state: State, moment: NarratorMoment) {
+  if (!state.story) return;
+  const text = pickNarration(moment);
+  const recent = state.narration ?? [];
+  state.narration = [...recent, { id: (recent.at(-1)?.id ?? 0) + 1, text, at: Date.now() }].slice(-8);
+  log(state, `Narrator: ${text}`);
 }

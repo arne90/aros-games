@@ -1,16 +1,30 @@
-import { CACHE_HISTORY_LIMIT, CACHE_TIER_IDS, newlyMet, type AchievementId, type CacheHistoryEntry, type CacheInventory, type Stats } from './catalog';
+import { CACHE_HISTORY_LIMIT, CACHE_TIER_IDS, WELCOME_CACHE_TIER, newlyMet, type AchievementId, type CacheHistoryEntry, type CacheInventory, type Stats } from './catalog';
 
 export interface Friend { uid: string; name: string }
 export interface GiftHistoryEntry { kind: 'gift'; direction: 'sent' | 'received'; uid: string; amount: number; at: number }
 export type WalletHistory = CacheHistoryEntry | GiftHistoryEntry;
 
-interface Progress {
+interface WelcomeCache {
+  welcomeCacheGranted?: boolean;
+  welcomeCacheUnopened?: boolean;
+  caches: CacheInventory;
+}
+
+/** Apply to the normalized wallet after any claims, in its read transaction. */
+export function grantWelcomeCache(wallet: WelcomeCache): boolean {
+  if (wallet.welcomeCacheGranted) return false;
+  wallet.caches[WELCOME_CACHE_TIER]++;
+  wallet.welcomeCacheGranted = true;
+  wallet.welcomeCacheUnopened = true;
+  return true;
+}
+
+interface Progress extends WelcomeCache {
   btc: number;
   owned: string[];
   equipped: Record<string, string>;
   stats: Stats;
   achievements: AchievementId[];
-  caches: CacheInventory;
   bytes: number;
   pity: number;
   history: WalletHistory[];
@@ -35,11 +49,17 @@ export function mergeWallets(account: Progress, ...legacy: Progress[]): Progress
     equipped = { ...wallet.equipped, ...equipped };
   }
   const wallets = [account, ...legacy];
+  const grants = wallets.filter((wallet) => wallet.welcomeCacheGranted);
+  const unopened = grants.filter((wallet) => wallet.welcomeCacheUnopened).length;
+  // Preserve paid/earned caches. Keep one unopened welcome cache only if none of
+  // the merged wallets has already opened its welcome cache.
+  const welcomeCacheUnopened = unopened > 0 && unopened === grants.length;
+  caches[WELCOME_CACHE_TIER] -= unopened - Number(welcomeCacheUnopened);
   const achievements = [...new Set(wallets.flatMap((wallet) => wallet.achievements))];
   const earned = newlyMet(stats, achievements);
   caches.encrypted += earned.length;
   return {
-    btc, bytes, pity, equipped, stats, caches,
+    btc, bytes, pity, equipped, stats, caches, welcomeCacheGranted: grants.length > 0, welcomeCacheUnopened,
     owned: [...new Set([...wallets.flatMap((wallet) => wallet.owned), ...earned.flatMap((entry) => entry.unlocks)])],
     achievements: [...achievements, ...earned.map((entry) => entry.id)],
     history: wallets.flatMap((wallet) => wallet.history).sort((a, b) => a.at - b.at).slice(-CACHE_HISTORY_LIMIT),

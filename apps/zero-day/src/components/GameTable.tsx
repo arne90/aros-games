@@ -8,6 +8,7 @@ import { PlayerCircle } from './PlayerCircle';
 import { GameLog } from './GameLog';
 import { RoleReveal, RolePeek } from './RoleReveal';
 import { GameOver, PhaseHint, HandPanel, VotePanel, VetoPanel, PeekResult, InvestigationResult } from './PhasePanels';
+import { LockoutBanner, LockoutModal, NarratorBanner, NudgeToast, isLockedOut, useNarrationBanner, useNudgeAlert } from './TableFlair';
 import { EmoteBar, EmoteFloats, useEmoteFloats } from './Emotes';
 import { CharacterAvatar, mergeEquip } from '@/lib/characters';
 import { LogOut, BellRing, Loader2, VenetianMask } from 'lucide-react';
@@ -17,6 +18,7 @@ interface Props {
   snapshot: Snapshot;
   onMove: (move: string, extra?: Record<string, unknown>) => void;
   onEmote: (id: string) => void;
+  onNudge: (playerId: string) => Promise<boolean>;
   onMarkAfk: (id: string) => void;
   onBack: () => void;
   onPlayAgain: () => void;
@@ -28,7 +30,7 @@ interface Props {
 }
 
 export function GameTable({
-  snapshot, onMove, onEmote, onMarkAfk, onBack, onPlayAgain, onLeave, busy, pending, error, latestEmote,
+  snapshot, onMove, onEmote, onNudge, onMarkAfk, onBack, onPlayAgain, onLeave, busy, pending, error, latestEmote,
 }: Props) {
   const t = themeOrDefault(snapshot.theme);
   const g = snapshot.game!;
@@ -39,6 +41,9 @@ export function GameTable({
   const [peekRole, setPeekRole] = useState(false);
 
   const you = snapshot.you;
+  const lockedOut = isLockedOut(snapshot);
+  const narration = useNarrationBanner(g);
+  const nudgeAlert = useNudgeAlert(snapshot);
   const me = snapshot.players.find((p) => p.id === you.id);
   const isSpectator = !g.aliveIds.includes(you.id) && g.phase !== 'game_over';
   // Prefer explicit hasVoted — votedCount is non-null as soon as the ballot opens (even at 0).
@@ -81,7 +86,7 @@ export function GameTable({
                 <span>My role</span>
               </button>
             )}
-            <EmoteBar onEmote={onEmote} />
+            <EmoteBar onEmote={onEmote} disabled={lockedOut} />
             {snapshot.you.isHost && g.phase !== 'game_over' && (
               <button
                 onClick={() => {
@@ -106,6 +111,8 @@ export function GameTable({
 
         <div className="grid gap-3 lg:gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(320px,400px)] xl:grid-cols-[minmax(0,1fr)_440px] items-start">
         <div className="space-y-3 lg:space-y-4 min-w-0">
+        {lockedOut && g.phase !== 'game_over' && <LockoutBanner />}
+        {g.story && g.phase !== 'game_over' && <NarratorBanner line={narration} />}
         <PhaseHint snapshot={snapshot} />
         {you.afk && snapshot.status === 'playing' && (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
@@ -174,6 +181,8 @@ export function GameTable({
               onInvestigate={(id) => onMove('investigate', { playerId: id })}
               onExecute={handleExecute}
               onMarkAfk={onMarkAfk}
+              onNudge={onNudge}
+              nudgeDisabled={lockedOut}
               busy={busy}
             />
           </div>
@@ -188,7 +197,7 @@ export function GameTable({
         )}
       </div>
 
-      {you.role !== undefined && g.phase !== 'game_over' && (
+      {you.role !== undefined && !lockedOut && g.phase !== 'game_over' && (
         <RoleReveal key={`reveal-${snapshot.code}-${g.startedAt ?? ''}-${you.role}`} snapshot={snapshot} />
       )}
 
@@ -199,6 +208,8 @@ export function GameTable({
       )}
 
       <EmoteFloats floats={floats} />
+      <NudgeToast alert={!lockedOut && g.waitingIds?.includes(you.id) ? nudgeAlert : null} />
+      {lockedOut && g.phase !== 'game_over' && <LockoutModal key={`${snapshot.code}:${g.startedAt ?? ''}:${you.id}`} snapshot={snapshot} />}
 
       {confirmExecute && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">

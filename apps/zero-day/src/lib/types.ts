@@ -32,6 +32,41 @@ export interface AllyInfo {
   name: string;
 }
 
+export interface NarrationEntry {
+  id: number;
+  text: string;
+  at: number;
+}
+
+export interface NudgeEvent {
+  id: string;
+  from: string;
+  at: number;
+  prompt: 'vote' | 'choice';
+}
+
+export interface RoomSettings {
+  storyteller: boolean;
+  /** Effective Black Hat adjustment for the current room size. */
+  blackBonus: number;
+  minBlackBonus: number;
+  maxBlackBonus: number;
+  /** Team split preview; the server assumes 5 players while the room is smaller. */
+  teamCounts: { white: number; black: number; root: 1 };
+  exploitBonus: number;
+  minExploitBonus: number;
+  maxExploitBonus: number;
+  deckCounts: { exploit: number; patch: number };
+  /** Host only: set after a winning streak by one side. */
+  balanceSuggestion: { id: string; winner: Side; change: { blackBonus?: number; exploitBonus?: number } } | null;
+}
+
+export type SettingsChange =
+  | { storyteller: boolean }
+  | { blackBonus: number }
+  | { exploitBonus: number }
+  | { balanceDecision: 'accept' | 'dismiss'; suggestionId: string };
+
 export interface GameView {
   phase: Phase;
   patchCount: number;
@@ -57,6 +92,14 @@ export interface GameView {
   winReason?: string | null;
   startedAt?: number | null;
   votedIds?: string[];
+  /** Seats the table is currently waiting on (older servers omit this). */
+  waitingIds?: string[];
+  /** Waiting seats that this player may nudge right now (idle 20s+, cooldown honoured). */
+  nudgeTargetIds?: string[];
+  /** Storyteller intro for this game, or null when the storyteller is off. */
+  story?: string | null;
+  /** Recent narrator lines; ids increase per game. */
+  narration?: NarrationEntry[];
 }
 
 export interface Snapshot {
@@ -85,6 +128,9 @@ export interface Snapshot {
     afk?: boolean;
   };
   game?: GameView;
+  settings?: RoomSettings;
+  /** Nudges aimed at this player in the current phase (last ~12s). */
+  nudges?: NudgeEvent[];
 }
 
 export interface Session {

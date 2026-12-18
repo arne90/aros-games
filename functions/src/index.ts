@@ -10,7 +10,8 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { onRequest } from 'firebase-functions/v2/https';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import {
-  type State,
+  type State, type Side, type BlackBonus, type ExploitBonus, type NudgeEvent,
+  isBlackBonus, isExploitBonus, teamBalance, deckBalance, suggestBalance, nudgeReady, NUDGE_VISIBLE_MS,
   MIN_PLAYERS,
   MAX_PLAYERS,
   startGame,
@@ -21,15 +22,16 @@ import {
   shuffle,
 } from './rules';
 import { type ActResult, dispatch } from './engine';
+import { pickStory } from './stories';
 import { actorsNeeded, botReady, isBotDriven, runBotStep } from './bots';
-import { canRedeemInvite, claimableLegacyWallets, firstGameReferrer, mergeWallets, positiveAmount, recentPlayers, transferGift, validUid,
+import { canRedeemInvite, claimableLegacyWallets, firstGameReferrer, grantWelcomeCache, mergeWallets, positiveAmount, recentPlayers, transferGift, validUid,
   type Friend, type WalletHistory } from './social';
 import type { Transaction } from 'firebase-admin/firestore';
 import {
   type Stats, type Layer, type AchievementId, HAIR_TINTS, OUTFIT_TINTS, SKIN_TONES,
   OPTION_FIELDS, LAYERS, BTC_PAYOUT, getItem, itemsByLayer, sanitizeEquip, normalizeStats, grantGameRewards,
   CACHE_TIERS, CACHE_HISTORY_LIMIT, PITY_THRESHOLD, isCacheTier, isCacheItem, craftPriceOf, rollCache,
-  type CacheInventory,
+  type CacheInventory, STARTER_ITEMS, WELCOME_CACHE_TIER,
 } from './catalog';
 
 setGlobalOptions({ region: 'europe-west1' });
@@ -85,7 +87,17 @@ interface PlayerRow {
   last_action: number;
 }
 
-interface RoomRow {
+interface RoomSettings {
+  storyteller: boolean;
+  requestedBlackBonus: BlackBonus;
+  exploitBonus: ExploitBonus;
+  history: { winner: Side }[];
+  winCount: number;
+  balanceHandled: number;
+  recentStoryIds: number[];
+}
+
+interface RoomRow extends RoomSettings {
   id: string;
   code: string;
   theme: string;
@@ -101,6 +113,8 @@ interface WalletRow {
   stats: Stats;
   achievements: AchievementId[];
   caches: CacheInventory;
+  welcomeCacheGranted?: boolean;
+  welcomeCacheUnopened?: boolean;
   bytes: number;
   pity: number;
   history: WalletHistory[];
@@ -113,7 +127,7 @@ interface WalletRow {
 }
 
 const BOT_NAMES = ['Ada', 'Grace', 'Linus', 'Margaret', 'Dennis', 'Ken', 'Barbara', 'Alan', 'Hedy', 'Guido', 'Radia', 'Bjarne', 'Katherine', 'Woz'];
-const STARTER_ITEMS = ['generic', 'frontend', 'sysadmin', 'hipster', 'hoodie', 'short', 'none'];
+const ROOM_HISTORY_LIMIT = 60;
 
 const ADMIN_EMAILS = ['arneose@gmail.com'];
 const INVITE_REWARD = 300;
@@ -181,12 +195,13 @@ async function resolveWallet(identity: DecodedIdToken | null, body: Record<strin
         for (const { snap } of claimed) tx.update(snap.ref, { claimedBy: identity.uid, updated_at: FieldValue.serverTimestamp() });
         changed = true;
       }
-      if (changed || existing.get('name') !== metadata.name || existing.get('email') !== metadata.email || wallet.uid !== identity.uid) {
-        wallet = { ...wallet, uid: metadata.uid, name: metadata.name };
-        tx.set(ref, { ...wallet, ...metadata, ...(claimed.length ? { legacyClaimed: true } : {}), updated_at: FieldValue.serverTimestamp() }, { merge: true });
-      }
-    } else if (changed) {
-      tx.set(ref, { ...wallet, updated_at: FieldValue.serverTimestamp() });
+      changed = changed || existing.get('name') !== metadata.name || existing.get('email') !== metadata.email || wallet.uid !== identity.uid;
+      wallet = { ...wallet, uid: metadata.uid, name: metadata.name };
+      if (grantWelcomeCache(wallet)) changed = true;
+      if (changed) tx.set(ref, { ...wallet, ...metadata, ...(claimed.length ? { legacyClaimed: true } : {}), updated_at: FieldValue.serverTimestamp() }, { merge: true });
+    } else {
+      if (grantWelcomeCache(wallet)) changed = true;
+      if (changed) tx.set(ref, { ...wallet, updated_at: FieldValue.serverTimestamp() }, { merge: true });
     }
     return wallet;
   });
@@ -221,6 +236,8 @@ function readWallet(id: string, data: FirebaseFirestore.DocumentData): WalletRow
       leaked: count(data.caches?.leaked), encrypted: count(data.caches?.encrypted),
       blackbox: count(data.caches?.blackbox), zeroday: count(data.caches?.zeroday),
     },
+    welcomeCacheGranted: data.welcomeCacheGranted === true,
+    welcomeCacheUnopened: data.welcomeCacheGranted === true && data.welcomeCacheUnopened === true && count(data.caches?.[WELCOME_CACHE_TIER]) > 0,
     bytes: count(data.bytes),
     pity: Math.min(count(data.pity), PITY_THRESHOLD - 1),
     history: normalizeHistory(data.history),
@@ -281,12 +298,33 @@ async function emit(roomId: string, kind: string, payload: Record<string, unknow
   });
 }
 
+function readRoomSettings(data: FirebaseFirestore.DocumentData): RoomSettings {
+  const history: { winner: Side }[] = Array.isArray(data.history)
+    ? data.history.filter((entry) => entry?.winner === 'white' || entry?.winner === 'black').slice(-ROOM_HISTORY_LIMIT)
+    : [];
+  return {
+    storyteller: data.storyteller !== false,
+    requestedBlackBonus: isBlackBonus(data.requestedBlackBonus) ? data.requestedBlackBonus : isBlackBonus(data.blackBonus) ? data.blackBonus : 0,
+    exploitBonus: isExploitBonus(data.exploitBonus) ? data.exploitBonus : 0,
+    history,
+    winCount: Math.max(count(data.winCount), history.length),
+    balanceHandled: count(data.balanceHandled),
+    recentStoryIds: Array.isArray(data.recentStoryIds)
+      ? data.recentStoryIds.filter(Number.isSafeInteger).slice(-10) : [],
+  };
+}
+
+function lobbyBalance(settings: RoomSettings, playerCount: number) {
+  return teamBalance(Math.max(MIN_PLAYERS, Math.min(MAX_PLAYERS, playerCount)), settings.requestedBlackBonus);
+}
+
 async function findRoomByCode(code: string): Promise<RoomRow | null> {
   const snap = await db.collection('zd_rooms').where('code', '==', code).limit(1).get();
   if (snap.empty) return null;
   const doc = snap.docs[0];
   const data = doc.data();
   return {
+    ...readRoomSettings(data),
     id: doc.id,
     code: String(data.code),
     theme: String(data.theme ?? 'terminal'),
@@ -352,7 +390,8 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
     const identity = await verifyIdentity(req.get('Authorization'), action === 'gift' || action === 'grant');
     if (SOCIAL_ACTIONS.has(action) && !identity) throw new RequestError('Sign in to use this feature.', 403);
     if (action === 'grant' && !isAdmin(identity)) throw new RequestError('Admin access required.', 403);
-    const walletId = WALLET_ACTIONS.has(action) ? (await resolveWallet(identity, body))!.id : '';
+    const resolvedWallet = WALLET_ACTIONS.has(action) ? await resolveWallet(identity, body) : null;
+    const walletId = resolvedWallet?.id ?? '';
 
     switch (action) {
       case 'create': {
@@ -372,7 +411,7 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
         const playerRef = db.collection('zd_players').doc();
         await db.runTransaction(async (tx) => {
           if (wallet) directWallet(wallet.id, (await tx.get(walletRef(wallet.id))).data());
-          tx.set(roomRef, { code, theme, status: 'lobby', created_at: FieldValue.serverTimestamp() });
+          tx.set(roomRef, { ...readRoomSettings({}), code, theme, status: 'lobby', created_at: FieldValue.serverTimestamp() });
           tx.set(playerRef, seatData(roomRef.id, token, name, 0, true, wallet));
         });
         await emit(roomRef.id, 'lobby');
@@ -416,8 +455,7 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
       }
 
       case 'wallet': {
-        const wallet = directWallet(walletId, (await walletRef(walletId).get()).data());
-        sendJson(res as unknown as Res, await accountView(wallet, identity));
+        sendJson(res as unknown as Res, await accountView(resolvedWallet!, identity));
         return;
       }
 
@@ -491,12 +529,13 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
           // Firestore may retry; the drop used by the committed attempt is the only one returned.
           const drop = rollCache(tier, new Set(wallet.owned), wallet.pity, randomInt);
           wallet.caches[tier]--;
+          if (tier === WELCOME_CACHE_TIER) wallet.welcomeCacheUnopened = false;
           if (!drop.duplicate) wallet.owned.push(drop.itemId);
           wallet.bytes += drop.bytes;
           wallet.pity = drop.newPity;
           wallet.history = [...wallet.history, { ...drop, tier, at: Date.now() }].slice(-CACHE_HISTORY_LIMIT);
           const { caches, owned, bytes, pity, history } = wallet;
-          tx.update(ref, { caches, owned, bytes, pity, history, updated_at });
+          tx.update(ref, { caches, owned, bytes, pity, history, welcomeCacheUnopened: wallet.welcomeCacheUnopened, updated_at });
           return { drop, wallet };
         });
         if ('error' in result) sendJson(res as unknown as Res, result, 400);
@@ -607,7 +646,10 @@ async function socialAction(action: string, id: string, body: Record<string, unk
         const history = [...wallet.history, { kind: 'gift', direction: 'sent', uid: to, amount, at } as const].slice(-CACHE_HISTORY_LIMIT);
         const received = [...recipient.history, { kind: 'gift', direction: 'received', uid: wallet.uid, amount, at } as const].slice(-CACHE_HISTORY_LIMIT);
         tx.update(ref, { btc: result.debit, history, updated_at });
-        tx.update(other, { btc: result.credit, history: received, updated_at });
+        tx.update(other, {
+          ...(grantWelcomeCache(recipient) ? { caches: recipient.caches, welcomeCacheGranted: true, welcomeCacheUnopened: true } : {}),
+          btc: result.credit, history: received, updated_at,
+        });
         return { ...wallet, btc: result.debit, history };
       }
       case 'ack_notices': {
@@ -665,35 +707,68 @@ async function handleAction(
       return { body: { ok: true }, status: 200 };
     }
 
+    case 'settings': {
+      const roomRef = db.collection('zd_rooms').doc(roomId);
+      await db.runTransaction(async (tx) => {
+        const data = (await tx.get(roomRef)).data();
+        if (data?.status !== 'lobby') throw new RequestError('Room settings can only change in the lobby.', 400);
+        const current = readPlayers(await tx.get(roster(roomId)), roomId);
+        if (!current.some((p) => p.id === me.id && p.is_host)) throw new RequestError('Only the host can change room settings.', 403);
+        const settings = readRoomSettings(data);
+        const balance = lobbyBalance(settings, current.length);
+        const options = ['storyteller', 'blackBonus', 'exploitBonus', 'balanceDecision'].filter((key) => key in body);
+        if (options.length !== 1) throw new RequestError('Choose one room setting to change.', 400);
+        if (options[0] === 'storyteller' && typeof body.storyteller === 'boolean') {
+          tx.update(roomRef, { storyteller: body.storyteller });
+        } else if (options[0] === 'blackBonus' && isBlackBonus(body.blackBonus)) {
+          if (body.blackBonus < balance.minBlackBonus || body.blackBonus > balance.maxBlackBonus) {
+            throw new RequestError('That team mix is not available for this table size.', 400);
+          }
+          tx.update(roomRef, { requestedBlackBonus: body.blackBonus, balanceHandled: settings.winCount });
+        } else if (options[0] === 'exploitBonus' && isExploitBonus(body.exploitBonus)) {
+          tx.update(roomRef, { exploitBonus: body.exploitBonus, balanceHandled: settings.winCount });
+        } else if (body.balanceDecision === 'accept' || body.balanceDecision === 'dismiss') {
+          const suggestion = suggestBalance(settings.history, settings.winCount, settings.balanceHandled, balance, settings.exploitBonus);
+          if (!suggestion || body.suggestionId !== suggestion.id) throw new RequestError('That balance suggestion is no longer available.', 409);
+          const change = suggestion.change.blackBonus !== undefined
+            ? { requestedBlackBonus: suggestion.change.blackBonus }
+            : { exploitBonus: suggestion.change.exploitBonus };
+          tx.update(roomRef, { balanceHandled: settings.winCount, ...(body.balanceDecision === 'accept' ? change : {}) });
+        } else {
+          throw new RequestError('Invalid room setting.', 400);
+        }
+      });
+      await emit(roomId, 'lobby');
+      const [currentRoom, current] = await Promise.all([findRoomByCode(room.code), listPlayers(roomId)]);
+      if (!currentRoom) throw new RequestError('Room not found.', 404);
+      return { body: await buildSnapshot(currentRoom, current, current.find((p) => p.id === me.id) ?? me), status: 200 };
+    }
+
     case 'add_bots': {
-      if (!me.is_host || room.status !== 'lobby') {
-        return { body: { error: 'Only the host can add bots, and only before the game starts.' }, status: 400 };
-      }
-      const want = Math.max(1, Math.min(Number(body.count) || 1, MAX_PLAYERS - players.length));
-      if (players.length >= MAX_PLAYERS) return { body: { error: 'The room is full.' }, status: 400 };
-      const taken = new Set(players.map((p) => p.name.toLowerCase()));
-      const seats = new Set(players.map((p) => p.seat));
-      const names = shuffle(BOT_NAMES.filter((n) => !taken.has(n.toLowerCase())));
-      const batch = db.batch();
-      for (let i = 0; i < want && i < names.length; i++) {
-        let seat = 0;
-        while (seats.has(seat)) seat++;
-        seats.add(seat);
-        const ref = db.collection('zd_players').doc();
-        batch.set(ref, {
-          roomId,
-          token_hash: hashToken(randomUUID()),
-          name: names[i],
-          seat,
-          is_host: false,
-          alive: true,
-          is_bot: true,
-          wallet_id: null,
-          equipped: randomBotLook(),
-          last_seen: FieldValue.serverTimestamp(),
-        });
-      }
-      await batch.commit();
+      const requested = body.count ?? 1;
+      if (!positiveAmount(requested) || requested > MAX_PLAYERS) throw new RequestError('Enter a valid bot count.', 400);
+      const roomRef = db.collection('zd_rooms').doc(roomId);
+      await db.runTransaction(async (tx) => {
+        if ((await tx.get(roomRef)).data()?.status !== 'lobby') throw new RequestError('Bots can only be added before the game starts.', 400);
+        const current = readPlayers(await tx.get(roster(roomId)), roomId);
+        if (!current.some((p) => p.id === me.id && p.is_host)) throw new RequestError('Only the host can add bots.', 403);
+        const want = Math.min(requested, MAX_PLAYERS - current.length);
+        if (want <= 0) throw new RequestError('The room is full.', 400);
+        const taken = new Set(current.map((p) => p.name.toLowerCase()));
+        const seats = new Set(current.map((p) => p.seat));
+        const names = shuffle(BOT_NAMES.filter((n) => !taken.has(n.toLowerCase())));
+        tx.update(roomRef, { rosterVersion: FieldValue.increment(1) });
+        for (let i = 0; i < want; i++) {
+          let seat = 0;
+          while (seats.has(seat)) seat++;
+          seats.add(seat);
+          tx.set(db.collection('zd_players').doc(), {
+            ...seatData(roomId, randomUUID(), names[i], seat, false, null),
+            is_bot: true,
+            equipped: randomBotLook(),
+          });
+        }
+      });
       await emit(roomId, 'lobby');
       return { body: { ok: true }, status: 200 };
     }
@@ -754,13 +829,19 @@ async function handleAction(
       const roomRef = db.collection('zd_rooms').doc(roomId);
       const gameRef = db.collection('zd_games').doc(roomId);
       const started = await db.runTransaction(async (tx) => {
-        if ((await tx.get(roomRef)).data()?.status !== 'lobby') return false;
+        const data = (await tx.get(roomRef)).data();
+        if (data?.status !== 'lobby') return false;
         const current = readPlayers(await tx.get(roster(roomId)), roomId);
         if (!current.some((p) => p.id === me.id && p.is_host)) throw new RequestError('Only the host can start the game.', 403);
-        if (current.length < MIN_PLAYERS) throw new RequestError(`You need at least ${MIN_PLAYERS} players to start.`, 400);
-        const state = startGame(current.map((p) => p.id));
+        if (current.length < MIN_PLAYERS || current.length > MAX_PLAYERS) throw new RequestError(`You need ${MIN_PLAYERS}–${MAX_PLAYERS} players to start.`, 400);
+        const settings = readRoomSettings(data);
+        const story = settings.storyteller ? pickStory(settings.recentStoryIds) : null;
+        const state = startGame(current.map((p) => p.id), settings.requestedBlackBonus, story?.text ?? null, settings.exploitBonus);
         tx.set(gameRef, { roomId, state, updated_at: FieldValue.serverTimestamp() });
-        tx.update(roomRef, { status: 'playing' });
+        tx.update(roomRef, {
+          status: 'playing', latestEmote: null,
+          ...(story ? { recentStoryIds: [...settings.recentStoryIds, story.id].slice(-10) } : {}),
+        });
         return true;
       });
       if (!started) return { body: { error: 'The game already started.' }, status: 400 };
@@ -771,7 +852,7 @@ async function handleAction(
     case 'abort': {
       if (!me.is_host) return { body: { error: 'Only the host can end the game.' }, status: 400 };
       const batch = db.batch();
-      batch.update(db.collection('zd_rooms').doc(roomId), { status: 'lobby' });
+      batch.update(db.collection('zd_rooms').doc(roomId), { status: 'lobby', latestEmote: null });
       batch.delete(db.collection('zd_games').doc(roomId));
       for (const p of players) {
         batch.update(db.collection('zd_players').doc(p.id), { alive: true, afk: false });
@@ -786,8 +867,45 @@ async function handleAction(
       const emoji = String(body.emoji ?? '');
       if (!WHITELIST.includes(emoji)) return { body: { error: 'Unknown emote.' }, status: 400 };
       const latestEmote = { from: me.name, fromId: me.id, emoji, at: Date.now() };
-      await db.collection('zd_rooms').doc(roomId).update({ latestEmote });
+      const roomRef = db.collection('zd_rooms').doc(roomId);
+      await db.runTransaction(async (tx) => {
+        const data = (await tx.get(roomRef)).data();
+        if (!data) throw new RequestError('Room not found.', 404);
+        if (data.status !== 'lobby') {
+          const state = (await tx.get(db.collection('zd_games').doc(roomId))).get('state') as State | undefined;
+          if (!state || !alivePlayers(state).includes(me.id)) throw new RequestError('Locked-out players cannot send emotes.', 403);
+        }
+        tx.update(roomRef, { latestEmote });
+      });
       await emit(roomId, 'emote', { from: me.name, fromId: me.id, emoji });
+      return { body: { ok: true }, status: 200 };
+    }
+
+    case 'nudge': {
+      const targetId = typeof body.playerId === 'string' ? body.playerId : '';
+      const roomRef = db.collection('zd_rooms').doc(roomId);
+      const gameRef = db.collection('zd_games').doc(roomId);
+      await db.runTransaction(async (tx) => {
+        const [roomSnap, gameSnap, current] = await Promise.all([tx.get(roomRef), tx.get(gameRef), tx.get(roster(roomId))]);
+        const state = gameSnap.get('state') as State | undefined;
+        if (roomSnap.get('status') !== 'playing' || !state || state.phase === 'game_over') {
+          throw new RequestError('There is no active phase to nudge in.', 400);
+        }
+        const seats = readPlayers(current, roomId);
+        const actor = seats.find((p) => p.id === me.id);
+        if (!actor || actor.is_bot || !alivePlayers(state).includes(actor.id)) throw new RequestError('Locked-out players cannot send nudges.', 403);
+        const target = seats.find((p) => p.id === targetId);
+        if (!target || target.id === actor.id || isBotDriven(target) || !actorsNeeded(state).includes(target.id)) {
+          throw new RequestError('That player is not waiting to act.', 400);
+        }
+        const at = Date.now();
+        if (!canNudgeTarget(state, actor.id, target, at)) throw new RequestError('It is too soon to nudge that player.', 429);
+        const event: NudgeEvent = {
+          id: randomUUID(), from: actor.name, targetId, at, phaseStartedAt: phaseStartedAt(state),
+          prompt: state.phase === 'vote' ? 'vote' : 'choice',
+        };
+        tx.update(gameRef, { [`state.nudges.${nudgeKey(actor.id, targetId)}`]: event });
+      });
       return { body: { ok: true }, status: 200 };
     }
 
@@ -831,10 +949,17 @@ function canManageBots(players: PlayerRow[], actor: PlayerRow, now = Date.now())
   return !host || now - host.last_seen > HOST_DISCONNECTED_MS;
 }
 
+const phaseStartedAt = (state: State) => state.phaseStartedAt ?? state.startedAt;
+const nudgeKey = (fromId: string, targetId: string) => `${fromId}_${targetId}`;
+
+function canNudgeTarget(state: State, fromId: string, target: PlayerRow, now: number) {
+  return nudgeReady(now, Math.max(phaseStartedAt(state), target.last_action), state.nudges?.[nudgeKey(fromId, target.id)]?.at);
+}
+
 function canMarkAfk(state: State, p: PlayerRow, needed = actorsNeeded(state), now = Date.now()) {
   return !isBotDriven(p) && needed.includes(p.id) && (
     now - p.last_seen > AFK_DISCONNECTED_MS
-    || now - Math.max(state.phaseStartedAt ?? state.startedAt, p.last_action) >= AFK_IDLE_MS
+    || now - Math.max(phaseStartedAt(state), p.last_action) >= AFK_IDLE_MS
   );
 }
 
@@ -865,7 +990,10 @@ async function mutateGame(
       const rewards = (state.phase as State['phase']) === 'game_over' ? await payOut(tx, players, state) : undefined;
       if (humanMove) tx.update(db.collection('zd_players').doc(actorId), resumedSeat());
       if (result.markAfkId) tx.update(db.collection('zd_players').doc(result.markAfkId), { afk: true, afk_marked_at: FieldValue.serverTimestamp() });
-      if (rewards) tx.update(roomRef, { status: 'finished' });
+      if (rewards && state.winner) {
+        const { history, winCount } = readRoomSettings(room.data()!);
+        tx.update(roomRef, { status: 'finished', history: [...history, { winner: state.winner }].slice(-ROOM_HISTORY_LIMIT), winCount: winCount + 1 });
+      }
       tx.update(ref, { state, ...(rewards ? { rewards } : {}), updated_at: FieldValue.serverTimestamp() });
       return { state };
     });
@@ -953,10 +1081,12 @@ async function payOut(tx: Transaction, players: PlayerRow[], state: State): Prom
       players: state.order.length,
     });
     const invite = inviteRewards.get(id);
+    grantWelcomeCache(wallet);
     rewards[p.id] = { newUnlocks, newCaches, inviteReward: invite ? INVITE_REWARD : 0 };
     if (newCaches) wallet.caches.encrypted += newCaches;
     tx.update(walletRef(id), {
-      ...progress, caches: wallet.caches, btc: wallet.btc + (won ? payout.win : payout.loss) + (bonuses.get(id) ?? 0), updated_at,
+      ...progress, caches: wallet.caches, welcomeCacheGranted: wallet.welcomeCacheGranted, welcomeCacheUnopened: wallet.welcomeCacheUnopened,
+      btc: wallet.btc + (won ? payout.win : payout.loss) + (bonuses.get(id) ?? 0), updated_at,
       ...(wallet.uid ? { recentPlayers: recentPlayers(wallet.uid, table, wallet.recentPlayers ?? []) } : {}),
       ...(invite ? { inviteRewarded: true } : {}),
     });
@@ -1034,7 +1164,14 @@ async function buildSnapshot(
     };
   }
 
-  if (status === 'lobby') return base;
+  if (status === 'lobby') {
+    const balance = lobbyBalance(room, players.length);
+    base.settings = {
+      storyteller: room.storyteller, ...balance, ...deckBalance(room.exploitBonus),
+      balanceSuggestion: me.is_host ? suggestBalance(room.history, room.winCount, room.balanceHandled, balance, room.exploitBonus) : null,
+    };
+    return base;
+  }
 
   const gameSnap = await db.collection('zd_games').doc(roomId).get();
   if (!gameSnap.exists) return base;
@@ -1048,6 +1185,7 @@ async function buildSnapshot(
   const you: Record<string, unknown> = {
     ...(base.you as Record<string, unknown>),
     role,
+    alive: alive.has(me.id),
     allies: allies.map((id) => ({ id, name: players.find((p) => p.id === id)?.name ?? id })),
     hasVoted: Boolean(state.votes && me.id in state.votes),
     afk: me.afk,
@@ -1084,7 +1222,18 @@ async function buildSnapshot(
   const needed = actorsNeeded(state);
   const now = Date.now();
   const canDriveBots = status === 'playing' && state.order.includes(me.id) && canManageBots(players, me, now);
+  if (alive.has(me.id) && needed.includes(me.id)) {
+    base.nudges = Object.values(state.nudges ?? {})
+      .filter((event) => event.targetId === me.id && now - event.at < NUDGE_VISIBLE_MS && event.phaseStartedAt === phaseStartedAt(state))
+      .sort((a, b) => a.at - b.at)
+      .map(({ id, from, at, prompt }) => ({ id, from, at, prompt }));
+  }
   const gameView = {
+    story: state.story ?? null,
+    narration: state.narration ?? [],
+    waitingIds: needed,
+    nudgeTargetIds: status === 'playing' && alive.has(me.id)
+      ? players.filter((p) => p.id !== me.id && needed.includes(p.id) && !isBotDriven(p) && canNudgeTarget(state, me.id, p, now)).map((p) => p.id) : [],
     phase: state.phase,
     patchCount: state.patchCount,
     exploitCount: state.exploitCount,
@@ -1114,5 +1263,5 @@ async function buildSnapshot(
         : null,
   };
 
-  return { ...base, you, game: gameView };
+  return { ...base, players: publicPlayers.map((p) => ({ ...p, alive: alive.has(p.id) })), you, game: gameView };
 }

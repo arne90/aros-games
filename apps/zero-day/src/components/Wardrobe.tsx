@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react';
-import { Coins, Lock, Shuffle, Sparkles, Trophy, X } from 'lucide-react';
+import { ChevronDown, Coins, Lock, Shuffle, Sparkles, Trophy, X } from 'lucide-react';
 import {
   AGES, BASES, DEFAULT_EQUIP, EYE_COLORS, FACE_OPTIONS, HAIR_COLORS, LOOK_PRESETS, OUTFIT_COLORS, SKINS,
 } from '@/lib/characters';
 import type { Equip, WalletData } from '@/lib/types';
 import {
-  ACHIEVEMENTS, canWear, CLOTHING_GRAPHICS, craftPriceOf, itemsByLayer, randomizeLook, RARITY_STYLE, type Item,
+  ACHIEVEMENTS, canWear, CLOTHING_GRAPHICS, craftPriceOf, itemsByLayer, randomizeLook, RARITIES, RARITY_STYLE, type Item, type RandomizeScope,
 } from '@/lib/cosmetics';
-import { isHeadgearHidden } from '@/lib/avatarSvg';
+import { isHeadgearHidden } from '@/lib/avatarArchetypes';
 import { CharacterCard, CharacterTitle } from './CharacterCard';
 import BlackMarket, { type CacheActions } from './BlackMarket';
 
@@ -32,6 +32,10 @@ const FACE_TABS = [
 const FLAIR_TABS = [
   ['frame', 'Frame'], ['title', 'Title'], ['glow', 'Glow'], ['backdrop', 'Backdrop'],
 ] as const;
+const RANDOMIZE_CHOICES = [
+  ['everything', 'Everything'], ['clothing', 'Clothing only'], ['face', 'Face only'],
+] as const satisfies readonly (readonly [RandomizeScope, string])[];
+
 type Tab = typeof TABS[number][0];
 type TileItem = Omit<Item, 'layer'> & { layer: Item['layer'] | typeof FACE_TABS[number][0] };
 
@@ -54,6 +58,10 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
       : currentLayer ? itemsByLayer(currentLayer) : [];
   const ownership = new Set(owned);
   const owns = (item: TileItem) => canWear(item, ownership);
+  const wearableCount = items.filter(owns).length;
+  const visibleItems = items.filter((item) => !ownedOnly || owns(item)).sort((a, b) => (
+    Number(owns(b)) - Number(owns(a)) || RARITIES.indexOf(a.rarity) - RARITIES.indexOf(b.rarity) || a.price - b.price
+  ));
   const shown = pending ?? (preview ? { ...equip, [preview.layer]: preview.id } : equip);
   const type = BASES.find((base) => base.id === shown.base) ?? BASES[0];
   const unlockLabel = (item: TileItem) => ACHIEVEMENTS.find((achievement) => achievement.id === item.unlock)?.label;
@@ -78,6 +86,10 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
     } finally {
       setPending(null);
     }
+  }
+
+  function randomize(scope: RandomizeScope) {
+    void save(randomizeLook(equip, ownership, scope));
   }
 
   function select(item: TileItem) {
@@ -138,10 +150,33 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
                   <button disabled={pending !== null} onClick={() => setPreview(null)} className="rounded-xl border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:text-white">Take it off</button>
                 </div>
               ) : (
-                <button disabled={pending !== null} onClick={() => void save(randomizeLook(equip, ownership))}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40">
-                  <Shuffle className="h-3.5 w-3.5" /> Randomize
-                </button>
+                <details className="relative z-10 mt-3 inline-block text-left"
+                  onBlur={(event) => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && event.currentTarget.open) {
+                      event.stopPropagation();
+                      event.currentTarget.open = false;
+                      event.currentTarget.querySelector('summary')?.focus();
+                    }
+                  }}>
+                  <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800 [&::-webkit-details-marker]:hidden">
+                    <Shuffle className="h-3.5 w-3.5" /> Randomize <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
+                  </summary>
+                  <div className="absolute left-0 top-full mt-1 grid min-w-36 gap-0.5 rounded-xl border border-slate-700 bg-slate-900 p-1 shadow-xl">
+                    {RANDOMIZE_CHOICES.map(([scope, label]) => (
+                      <button key={scope} disabled={pending !== null} onClick={(event) => {
+                        const menu = event.currentTarget.closest('details');
+                        menu?.querySelector('summary')?.focus();
+                        if (menu) menu.open = false;
+                        randomize(scope);
+                      }} className="rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40">
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </details>
               )}
               {error && <p role="alert" className="mt-2 rounded-lg border border-red-500/30 bg-red-500/10 px-2 py-1 text-xs text-red-400">{error}</p>}
             </div>
@@ -209,14 +244,15 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
               ) : (
                 <>
                   <div className="mb-3 flex items-center justify-between gap-3">
-                    <span className="text-xs text-slate-400">{items.filter(owns).length} of {items.length} owned</span>
-                    <button onClick={() => { setPreview(null); setOwnedOnly(!ownedOnly); }} aria-pressed={ownedOnly}
+                    <span className="text-xs text-slate-400">{wearableCount} of {items.length} wearable</span>
+                    <button onClick={() => { setPreview(null); setOwnedOnly((value) => !value); listRef.current?.scrollTo({ top: 0 }); }} aria-pressed={ownedOnly}
                       className={`rounded-lg px-3 py-1.5 text-xs font-semibold ${ownedOnly ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300'}`}>
                       Owned only
                     </button>
                   </div>
+                  {visibleItems.length === 0 && <p className="my-5 text-sm text-slate-400">No wearable items in this category yet.</p>}
                   <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 xl:grid-cols-5">
-                    {items.filter((item) => !ownedOnly || owns(item)).map((item) => (
+                    {visibleItems.map((item) => (
                       <Tile key={item.id} item={item} equip={shown} owned={owns(item)} active={shown[item.layer] === item.id}
                         disabled={pending !== null} unlockLabel={unlockLabel(item)} onClick={() => select(item)} />
                     ))}

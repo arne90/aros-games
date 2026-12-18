@@ -4,7 +4,7 @@ import type { Snapshot } from './types';
 import { VOTE_STEP_MS, VOTE_TAG_MS, votePassed, voteResolved, waitingOnYou } from './gameCues';
 
 const MUTE_KEY = 'zeroday-muted';
-type Cue = 'flip' | 'deal' | 'stamp' | 'voteTick' | 'votePass' | 'voteFail' | 'revoke' | 'win' | 'lose' | 'yourTurn' | 'emote'
+type Cue = 'flip' | 'deal' | 'stamp' | 'voteTick' | 'votePass' | 'voteFail' | 'revoke' | 'win' | 'lose' | 'yourTurn' | 'emote' | 'nudge'
   | 'cacheDrop' | 'decryptTick' | 'decryptWhine' | 'cacheCrack' | 'cacheCommon' | 'cacheRare' | 'cacheEpic' | 'cacheLegendary' | 'bytesCredit';
 type Tone = [from: number, to: number, duration: number, offset?: number, wave?: OscillatorType];
 
@@ -20,6 +20,7 @@ const tones: Record<Cue, Tone[]> = {
   lose: [[330, 330, 0.18], [262, 262, 0.18, 0.14], [196, 165, 0.32, 0.28, 'triangle']],
   yourTurn: [[600, 650, 0.07], [840, 840, 0.14, 0.09]],
   emote: [[440, 780, 0.11, 0, 'triangle']],
+  nudge: [[520, 440, 0.09, 0, 'triangle'], [520, 440, 0.11, 0.13, 'triangle']],
   cacheDrop: [[118, 52, 0.18, 0, 'triangle']],
   decryptTick: [[710, 560, 0.053, 0, 'triangle']],
   decryptWhine: [[180, 1120, 0.36, 0, 'triangle']],

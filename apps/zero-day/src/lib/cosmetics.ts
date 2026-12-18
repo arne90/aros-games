@@ -1,5 +1,6 @@
-import { CATALOG, getItem, type Item, type Layer } from '@catalog';
+import { CATALOG, OPTION_FIELDS, getItem, type Item, type Layer } from '@catalog';
 import type { Equip } from './types';
+import { isHeadgearHidden } from './avatarArchetypes';
 
 export * from '@catalog';
 
@@ -11,17 +12,47 @@ export function canWear(item: Pick<Item, 'id' | 'price' | 'unlock'>, owned: Read
   return owned.has(item.id) || (item.price === 0 && !item.unlock);
 }
 
-export function randomizeLook(equip: Equip, owned: ReadonlySet<string>): Equip {
-  const availableByLayer = new Map<Layer, Item[]>();
+export type RandomizeScope = 'everything' | 'clothing' | 'face';
+
+// Exhaustive on Equip: adding a wearable option requires choosing its scope.
+const GROUPS = {
+  base: 'everything', body: 'everything', skin: 'everything', age: 'everything',
+  backdrop: 'everything', glow: 'everything', frame: 'everything', title: 'everything',
+  outfit: 'clothing', pattern: 'clothing', head: 'clothing', held: 'clothing',
+  outfitTint: 'clothing', clothingGraphic: 'clothing',
+  eyes: 'face', eyeShape: 'face', eyeColor: 'face', eyeColorLeft: 'face', eyeColorRight: 'face',
+  mouth: 'face', brows: 'face', faceMark: 'face', hair: 'face', hairTint: 'face',
+  makeup: 'face', beard: 'face', beardTint: 'face', earrings: 'face',
+} satisfies Record<keyof Equip, RandomizeScope>;
+
+const pick = <T>(values: readonly T[]): T | undefined => values[Math.floor(Math.random() * values.length)];
+
+export function randomizeLook(equip: Equip, owned: ReadonlySet<string>, scope: RandomizeScope = 'everything'): Equip {
+  const inScope = (field: keyof Equip) => scope === 'everything' || GROUPS[field] === scope;
+  const availableByLayer = new Map<Layer, string[]>();
   for (const item of CATALOG) {
-    if (!canWear(item, owned)) continue;
+    if (!inScope(item.layer) || !canWear(item, owned)) continue;
     const items = availableByLayer.get(item.layer) ?? [];
-    items.push(item);
+    items.push(item.id);
     availableByLayer.set(item.layer, items);
   }
   const next = { ...equip };
   for (const [layer, items] of availableByLayer) {
-    next[layer] = items[Math.floor(Math.random() * items.length)].id;
+    if (layer === 'head') continue;
+    const candidates = layer === 'hair' && !inScope('head')
+      ? items.filter((id) => !isHeadgearHidden(id, equip.head)) : items;
+    const choice = pick(candidates);
+    if (choice !== undefined) next[layer] = choice;
+  }
+  const headgear = availableByLayer.get('head');
+  if (headgear) next.head = pick(headgear.filter((id) => !isHeadgearHidden(next.hair, id))) ?? next.head;
+  for (const field of Object.keys(OPTION_FIELDS) as (keyof typeof OPTION_FIELDS)[]) {
+    if (!inScope(field)) continue;
+    const values: string[] = OPTION_FIELDS[field];
+    const candidates = field === 'eyeColorRight' && next.eyeColor === 'heterochromia'
+      ? values.filter((id) => id !== next.eyeColorLeft) : values;
+    const choice = pick(candidates);
+    if (choice !== undefined) next[field] = choice;
   }
   return next;
 }

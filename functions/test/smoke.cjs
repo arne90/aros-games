@@ -11,7 +11,9 @@ const lib = path.join(__dirname, '..', 'lib');
 const catalog = require(path.join(lib, 'catalog.js'));
 const rules = require(path.join(lib, 'rules.js'));
 const bots = require(path.join(lib, 'bots.js'));
-const { claimableLegacyWallets, mergeWallets, canRedeemInvite, firstGameReferrer, transferGift, recentPlayers } = require(path.join(lib, 'social.js'));
+const engine = require(path.join(lib, 'engine.js'));
+const { STORIES, pickStory } = require(path.join(lib, 'stories.js'));
+const { claimableLegacyWallets, grantWelcomeCache, mergeWallets, canRedeemInvite, firstGameReferrer, transferGift, recentPlayers } = require(path.join(lib, 'social.js'));
 
 let passed = 0;
 function check(name, fn) {
@@ -90,19 +92,137 @@ check('sanitizeEquip rejects unowned paid and unlock-only items', () => {
   assert.equal(owned[paid.layer], paid.id);
 });
 
-check('50 bot-only games reach game over with a win reason', () => {
+check('every table size clamps its bonus and deals exactly one Root and a White Hat majority', () => {
+  const limits = { 5: [0, 0], 6: [0, 0], 7: [-1, 0], 8: [-1, 0], 9: [-1, 0], 10: [-1, 0] };
+  const baseBlack = { 5: 1, 6: 1, 7: 2, 8: 2, 9: 3, 10: 3 };
+  for (let size = 5; size <= 10; size++) {
+    const [min, max] = limits[size];
+    const seats = Array.from({ length: size }, (_, i) => `p${i}`);
+    for (const bonus of [-1, 0, 1]) {
+      const mix = rules.teamBalance(size, bonus);
+      assert.equal(mix.minBlackBonus, min);
+      assert.equal(mix.maxBlackBonus, max);
+      assert.equal(mix.blackBonus, Math.max(min, Math.min(max, bonus)));
+      assert.equal(mix.teamCounts.black, baseBlack[size] + mix.blackBonus);
+      const roles = Object.values(rules.startGame(seats, bonus).roles);
+      for (const [role, count] of Object.entries(mix.teamCounts)) assert.equal(roles.filter((r) => r === role).length, count);
+      assert.ok(mix.teamCounts.white > mix.teamCounts.black + mix.teamCounts.root);
+      assert.ok(mix.teamCounts.black >= 1);
+    }
+  }
+  for (const size of [0, 4, 11]) assert.throws(() => rules.startGame(Array(size).fill('p')), /need 5-10 players/);
+});
+
+check('balance suggestions prioritize a Black Hat reduction or adjust the deck within bounds', () => {
+  const streak = (winner) => Array.from({ length: 3 }, () => ({ winner }));
+  const small = rules.teamBalance(5);
+  const baseline = rules.teamBalance(7);
+  const adjusted = rules.teamBalance(7, -1);
+  assert.deepEqual(rules.suggestBalance(streak('black'), 3, 0, baseline, -2), { id: '3:blackBonus:-1', winner: 'black', change: { blackBonus: -1 } });
+  assert.deepEqual(rules.suggestBalance(streak('white'), 6, 3, adjusted, 1), { id: '6:exploitBonus:2', winner: 'white', change: { exploitBonus: 2 } });
+  assert.deepEqual(rules.suggestBalance(streak('black'), 3, 0, small), { id: '3:exploitBonus:-1', winner: 'black', change: { exploitBonus: -1 } });
+  assert.deepEqual(rules.suggestBalance(streak('black'), 3, 0, adjusted, -1), { id: '3:exploitBonus:-2', winner: 'black', change: { exploitBonus: -2 } });
+  assert.equal(rules.suggestBalance(streak('white'), 3, 0, small, 2), null);
+  assert.equal(rules.suggestBalance(streak('black'), 3, 0, adjusted, -2), null);
+  assert.equal(rules.suggestBalance(streak('black'), 3, 3, baseline), null);
+  assert.equal(rules.suggestBalance(streak('black'), 5, 3, baseline), null);
+  assert.equal(rules.suggestBalance([{ winner: 'white' }, ...streak('black').slice(1)], 3, 0, baseline), null);
+});
+
+check('every deck adjustment preserves six patches and at least nine exploits', () => {
+  for (const bonus of [-2, -1, 0, 1, 2]) {
+    assert.ok(rules.isExploitBonus(bonus));
+    const deck = rules.makeDeck(bonus);
+    assert.equal(deck.filter((card) => card === 'black').length, 11 + bonus);
+    assert.equal(deck.filter((card) => card === 'white').length, 6);
+    assert.equal(deck.length, 17 + bonus);
+  }
+  for (const bad of [3, -3, 0.5, '2', null, NaN, Infinity]) assert.ok(!rules.isExploitBonus(bad));
+});
+
+check('a player named Narrator: does not create a narrator log line', () => {
+  const players = ['a', 'b', 'c', 'd', 'e'];
+  const state = rules.startGame(players, 0, STORIES[0]);
+  const root = players.find((id) => state.roles[id] === 'root');
+  state.presidentId = players.find((id) => id !== root);
+  state.exploitCount = 3;
+  assert.equal(engine.nominate(state, state.presidentId, root).error, undefined);
+  for (const id of players) assert.equal(engine.vote(state, id, true, () => 'Narrator:').error, undefined);
+  assert.equal(state.winReason, 'root_elected');
+  assert.equal(state.narration.length, 1);
+  assert.deepEqual(state.log.filter((line) => line.startsWith('Narrator: ')), [`Narrator: ${state.narration[0].text}`]);
+});
+
+check('storyteller has 100 unique intros and avoids each of the previous 10 picks', () => {
+  assert.equal(STORIES.length, 100);
+  assert.equal(new Set(STORIES.map((text) => text.trim())).size, 100);
+  const picks = [];
+  for (let i = 0; i < 500; i++) {
+    const { id, text } = pickStory(picks);
+    assert.equal(text, STORIES[id]);
+    assert.ok(!picks.slice(-10).includes(id), `story ${id} repeated within ten games`);
+    picks.push(id);
+  }
+});
+
+check('narration logs patch, exploit, Chaos, danger, lockout and win events; storyteller can be disabled', () => {
+  const seats = ['a', 'b', 'c', 'd', 'e'];
+  const state = rules.startGame(seats, 0, STORIES[0]);
+  function forcedBallot(card) {
+    state.phase = 'vote';
+    state.chancellorId = seats.find((id) => id !== state.presidentId);
+    state.failCount = 2;
+    state.deck = [card, card, card];
+    for (const id of seats) assert.ok(!engine.vote(state, id, false, (p) => p).error);
+  }
+  forcedBallot('white');
+  assert.equal(state.patchCount, 1);
+  assert.equal(state.narration.length, 2);
+  forcedBallot('black');
+  assert.equal(state.exploitCount, 1);
+  assert.equal(state.narration.length, 4);
+  state.exploitCount = 2;
+  forcedBallot('black');
+  assert.equal(state.exploitCount, 3);
+  assert.equal(state.narration.length, 6);
+  state.phase = 'exec_execute';
+  const target = seats.find((id) => id !== state.presidentId);
+  assert.equal(engine.execute(state, state.presidentId, target, (p) => p).error, undefined);
+  assert.ok(state.narration.length >= 7);
+  for (const event of state.narration) assert.ok(state.log.includes(`Narrator: ${event.text}`));
+  const quiet = rules.startGame(seats);
+  rules.narrate(quiet, 'white_win');
+  assert.equal(quiet.narration, undefined);
+});
+
+check('nudge requires 20 seconds of phase idle and 15 seconds since that pair last nudged', () => {
+  assert.equal(rules.nudgeReady(21_999, 2_000), false);
+  assert.equal(rules.nudgeReady(22_000, 2_000), true);
+  assert.equal(rules.nudgeReady(36_999, 2_000, 22_000), false);
+  assert.equal(rules.nudgeReady(37_000, 2_000, 22_000), true);
+  assert.equal(rules.nudgeReady(37_000, 2_000), true, 'different pair has no cooldown');
+  assert.equal(rules.nudgeReady(37_000, 21_000, 22_000), false, 'new phase resets idle');
+});
+
+check('90 bot-only games finish across every table size and role/deck bonus combination', () => {
   const nameOf = (id) => id;
-  for (let g = 0; g < 50; g++) {
+  for (let g = 0; g < 90; g++) {
     const size = 5 + (g % 6);
-    const state = rules.startGame(Array.from({ length: size }, (_, i) => `p${i}`));
+    const bonus = (Math.floor(g / 6) % 3) - 1;
+    const exploitBonus = Math.floor(g / 18) - 2;
+    const state = rules.startGame(Array.from({ length: size }, (_, i) => `p${i}`), bonus, STORIES[g], exploitBonus);
     let steps = 0;
     while (state.phase !== 'game_over') {
       const r = bots.runBotStep(state, () => true, nameOf);
       assert.ok(!r.error, `game ${g} step ${steps}: ${r.error}`);
       assert.ok(r.acted > 0, `game ${g} stalled in phase ${state.phase}`);
       assert.ok(++steps < 500, `game ${g} did not finish`);
+      const remaining = [...state.deck, ...state.discard, ...(state.hand ?? []), ...(state.chancellorHand ?? [])];
+      assert.equal(remaining.filter((card) => card === 'black').length + state.exploitCount, 11 + exploitBonus);
+      assert.equal(remaining.filter((card) => card === 'white').length + state.patchCount, 6);
     }
     assert.ok(state.winReason, `game ${g} ended without a winReason`);
+    assert.ok(state.narration?.length && state.log.at(-1) === `Narrator: ${state.narration.at(-1).text}`);
   }
 });
 
@@ -123,6 +243,35 @@ check('claim merges currency, tier counts, cosmetics, pity and achievement progr
   assert.equal(result.stats.games, 10);
   assert.deepEqual(new Set(result.achievements), new Set(['first_win', 'wins_5', 'games_10']));
   assert.deepEqual(new Set(result.owned), new Set(['generic', 'hoodie', 'framelaurel', 'frameterminal', 'titlestandup']));
+});
+
+check('welcome cache grants once per new or old wallet and does not duplicate on claim', () => {
+  const wallet = (leaked = 0) => ({ btc: 0, owned: [], equipped: {}, stats: catalog.emptyStats(), achievements: [],
+    caches: { leaked, encrypted: 0, blackbox: 0, zeroday: 0 }, bytes: 0, pity: 0, history: [] });
+  const guest = wallet(2);
+  assert.equal(grantWelcomeCache(guest), true);
+  assert.equal(guest.caches.leaked, 3);
+  assert.equal(grantWelcomeCache(guest), false);
+  const fresh = mergeWallets(wallet(), guest);
+  assert.equal(grantWelcomeCache(fresh), false);
+  assert.equal(fresh.caches.leaked, 3);
+  const other = wallet();
+  assert.equal(grantWelcomeCache(other), true);
+  assert.equal(grantWelcomeCache(other), false);
+  const both = mergeWallets(other, guest);
+  assert.equal(both.caches.leaked, 3);
+  assert.equal(both.welcomeCacheUnopened, true);
+  other.caches.leaked--;
+  other.welcomeCacheUnopened = false;
+  const alreadyOpened = mergeWallets(other, guest);
+  assert.equal(alreadyOpened.caches.leaked, 2);
+  assert.equal(alreadyOpened.welcomeCacheUnopened, false);
+  assert.equal(grantWelcomeCache(alreadyOpened), false);
+  const old = mergeWallets(wallet(4), wallet(2));
+  assert.equal(grantWelcomeCache(old), true);
+  assert.equal(old.caches.leaked, 7);
+  assert.equal(grantWelcomeCache(old), false);
+  assert.ok(catalog.STARTER_ITEMS.every((id) => catalog.FREE_ITEMS.has(id)));
 });
 
 check('an account can claim both legacy device wallets only once', () => {

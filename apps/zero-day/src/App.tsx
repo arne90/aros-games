@@ -3,7 +3,7 @@ import { useGameIdentity } from '@/lib/useGameIdentity';
 import { isGameApiConfigured } from '@/lib/gameApi';
 import { loadSession, saveSession, clearSession, loadWalletId, loadHandle, saveHandle, readInvite, clearInvite, replaceGuestWallet } from '@/lib/session';
 import { callGame, callGameNoSession, callWallet, GameApiError } from '@/lib/api';
-import { Session, Snapshot, WalletData, Equip } from '@/lib/types';
+import { Session, Snapshot, WalletData, Equip, SettingsChange } from '@/lib/types';
 import { SoundToggle } from '@/components/SoundToggle';
 import { useAudioUnlock, useGameSfx } from '@/lib/sfx';
 import { AccountBar } from '@/components/AccountBar';
@@ -240,6 +240,33 @@ export default function App() {
       await callGame(session, 'emote', { emoji: id });
     } catch {
       // emotes are cosmetic; ignore failures
+    }
+  }
+
+  async function handleSettings(change: SettingsChange) {
+    if (!session || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      applySnapshot(session, await callGame(session, 'settings', { ...change }), ++requestSequence.current);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not change the room settings.');
+      await refresh(session);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleNudge(playerId: string): Promise<boolean> {
+    if (!session) return false;
+    try {
+      await callGame(session, 'nudge', { playerId });
+      void refresh(session);
+      return true;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not nudge that player.');
+      void refresh(session);
+      return false;
     }
   }
 
@@ -582,6 +609,7 @@ export default function App() {
         onThemeChange={handleThemeChange}
         onKick={handleKick}
         onAddBots={handleAddBots}
+        onSettings={handleSettings}
         busy={busy}
         error={roomError}
       />
@@ -593,6 +621,7 @@ export default function App() {
       snapshot={snapshot}
       onMove={handleMove}
       onEmote={handleEmote}
+      onNudge={handleNudge}
       onMarkAfk={handleKick}
       onBack={handleBack}
       onPlayAgain={handlePlayAgain}
