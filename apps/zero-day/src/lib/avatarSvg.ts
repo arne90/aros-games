@@ -146,32 +146,46 @@ function lashesOverlay(makeup: string, fem: boolean, eyeShape: string): string {
 }
 
 // Coordinates are in the eye group's own space (translated by 84, 90).
-// Tuple index 0 is the eye on the viewer's left, matching the wardrobe picker.
+// Side 0 is the eye on the viewer's left, matching the wardrobe picker.
 type Pupil = readonly [side: 0 | 1, x: number, y: number, irisRadius: number];
-const DOT_EYES = [[0, 30, 22, 6.1], [1, 82, 22, 6.1]] as const;
+const EYE_CENTERS = [30, 82] as const;
+const SIDE_EYE_CENTERS = [27, 85] as const;
+const ALMOND_EYES = [[0, 30, 22, 6.7], [1, 82, 22, 6.7]] as const;
 const PUPILS: Record<string, readonly Pupil[]> = {
-  default: DOT_EYES,
-  cry: DOT_EYES,
+  default: ALMOND_EYES,
+  cry: ALMOND_EYES,
+  wink: [ALMOND_EYES[0]],
+  side: [[0, 32, 23, 6.2], [1, 90, 23, 6.2]],
   surprised: [[0, 30, 22, 6.8], [1, 82, 22, 6.8]],
   eyeRoll: [[0, 30, 14, 6.4], [1, 82, 14, 6.4]],
-  wink: [DOT_EYES[0]],
   winkWacky: [[1, 82, 22, 6.6]],
-  side: [[0, 32, 24, 5.7], [1, 90, 24, 5.7]],
   squint: [[0, 30, 23, 6.2], [1, 82, 23, 6.2]],
 };
 type EyeTint = string | readonly [string, string];
 
-// The white and the pupil are separate SVG elements on these shapes. Side-eye
-// instead combines the pupil with the lid, so retain that path under the iris.
-function coloredEyes(raw: string, shape: string, pupils: readonly Pupil[], tint: EyeTint | undefined): string {
-  if (!tint || !raw) return raw;
+const NATURAL_IRIS = '#57351f';
+const almond = (x: number) => `<path d="M${x - 13} 22C${x - 8} 11 ${x + 8} 10 ${x + 13} 22C${x + 8} 32 ${x - 8} 33 ${x - 13} 22Z"/>`;
+// Redraw the source side-eye's hooked upper lid without its fused pupil.
+const sideUpperLid = (x: number) => `M${x - 11} 22.5C${x - 7} 14 ${x + 8} 13 ${x + 13} 23`;
+const sideAlmond = (x: number) => `<path d="${sideUpperLid(x)}C${x + 7} 30 ${x - 4} 32 ${x - 11} 22.5Z"/>`;
+
+function coloredEyes(raw: string, shape: string, pupils: readonly Pupil[], tint: EyeTint = NATURAL_IRIS): string {
   const colors: readonly [string, string] = typeof tint === 'string' ? [tint, tint] : tint;
-  const hasWhites = shape === 'surprised' || shape === 'eyeRoll' || shape === 'squint' || shape === 'winkWacky';
-  const base = hasWhites ? svgChildren(raw)[0]?.tag ?? '' : shape === 'side' ? raw : '';
-  const irises = pupils.map(([side, x, y, r]) => `<g class="zd-iris"><circle cx="${x}" cy="${y}" r="${r}" fill="${colors[side]}" stroke="#15131b" stroke-width="0.85"/><circle cx="${x}" cy="${y}" r="${r * 0.45}" fill="#12121b"/><circle cx="${x - 1.4}" cy="${y - 1.65}" r="1.05" fill="#fff" opacity="0.94"/></g>`).join('');
-  return base + (base
-    ? `<defs><clipPath id="iris-shape">${base}</clipPath></defs><g clip-path="url(#iris-shape)">${irises}</g>`
-    : irises);
+  const sideEye = shape === 'side';
+  // The wide, rolling, wacky and squinting eyes already have a separate white.
+  const sclera = sideEye ? SIDE_EYE_CENTERS.map(sideAlmond).join('')
+    : shape === 'default' || shape === 'cry' || shape === 'wink'
+      ? pupils.map(([side]) => almond(EYE_CENTERS[side])).join('')
+      : svgChildren(raw)[0]?.tag.replace(' fill="#fff"', '');
+  if (!sclera) return raw;
+
+  const irises = pupils.map(([side, x, y, r]) => `<g class="zd-iris"><circle cx="${x}" cy="${y}" r="${r}" fill="${colors[side]}" stroke="#15131b" stroke-width="0.85"/><circle cx="${x}" cy="${y}" r="${r * 0.45}" fill="#0b0f14"/><circle cx="${x - 1.6}" cy="${y - 1.85}" r="1.25" fill="#fff" opacity="0.94"/></g>`).join('');
+  const upperLid = sideEye
+    ? `<path d="${SIDE_EYE_CENTERS.map(sideUpperLid).join('')}" stroke="#322019" stroke-opacity=".65" stroke-width="2.2" stroke-linecap="round"/>`
+    : '';
+  return `<g class="zd-sclera" fill="#f8fafc" stroke="#322019" stroke-opacity=".42" stroke-width="1.2" stroke-linejoin="round">${sclera}</g>`
+    + `<defs><clipPath id="iris-shape">${sclera}</clipPath></defs><g clip-path="url(#iris-shape)">${irises}</g>`
+    + upperLid;
 }
 
 // Keep the already-closed half of a wink out of the blink animation.
@@ -189,8 +203,9 @@ function splitWink(raw: string, shape: string) {
   return { open: raw, lid: '' };
 }
 
-function blinkLids(pupils: readonly Pupil[]): string {
-  const paths = pupils.map(([side]) => `M${side === 0 ? 20 : 72} 22q10 7 20 0`).join('');
+function blinkLids(shape: string, pupils: readonly Pupil[]): string {
+  const centers = shape === 'side' ? SIDE_EYE_CENTERS : EYE_CENTERS;
+  const paths = pupils.map(([side]) => `M${centers[side] - 12} 22q12 9 24 0`).join('');
   return `<path d="${paths}" stroke="#000" stroke-opacity=".6" stroke-width="2.8" stroke-linecap="round"/>`;
 }
 
@@ -728,7 +743,7 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     + lashesOverlay(makeup, fem, eyeShape);
   const blink = pupils
     ? anchor('blink', 140, 112, eyeArt)
-      + `<g class="zd-blink zd-blink-lids" opacity="0">${translated(84, 90, blinkLids(pupils))}</g>`
+      + `<g class="zd-blink zd-blink-lids" opacity="0">${translated(84, 90, blinkLids(eyeShape, pupils))}</g>`
     : eyeArt;
   const eyes = anchor('eyes', 140, 112, blink + (lid ? translated(84, 90, lid) : ''));
   const browArt = (parts.get('translate(76 82)') ?? '').replace('fill="#DADADA"', `fill="${colors.hair}"`);
