@@ -54,7 +54,7 @@ export function AccountBar({ wallet, onSaveName }: { wallet: WalletData | null; 
     return (
       <div className="space-y-2 rounded-xl border border-emerald-900 bg-emerald-950/50 p-3 text-left">
         <p className="text-xs text-emerald-400/90">
-          Sign in once for every game on aros.com.co/games.
+          Sign in once for every game on games.aros.com.co.
         </p>
         <div className="flex flex-col gap-2 sm:flex-row">
           <button
