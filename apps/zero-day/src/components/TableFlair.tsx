@@ -11,7 +11,11 @@ const NARRATOR_PREFIX = 'Narrator: ';
 
 /** Returns the narrator text when this log line is a storyteller line, else null. */
 export function narratorLine(line: string, narration: GameView['narration']): string | null {
-  return narration?.find(({ text }) => line === `${NARRATOR_PREFIX}${text}`)?.text ?? null;
+  const recent = narration?.find(({ text }) => line === `${NARRATOR_PREFIX}${text}`)?.text;
+  if (recent) return recent;
+  // Older narration scrolls out of state.narration but stays in the log. Log lines are
+  // server-written and player names never start a line, so the prefix alone is safe.
+  return line.startsWith(NARRATOR_PREFIX) ? line.slice(NARRATOR_PREFIX.length) : null;
 }
 
 /** Game over pulls its narration from trusted, structured events. */
@@ -21,7 +25,7 @@ export function finalNarratorLines(g: GameView, count = 2): string[] {
 
 export function isLockedOut(snapshot: Snapshot): boolean {
   const g = snapshot.game;
-  return !!g && (snapshot.you.alive === false || !g.aliveIds.includes(snapshot.you.id));
+  return !!g && g.phase !== 'game_over' && (snapshot.you.alive === false || !g.aliveIds.includes(snapshot.you.id));
 }
 
 /* ---------- Locked-out rules ---------- */

@@ -267,6 +267,16 @@ check('welcome cache grants once per new or old wallet and does not duplicate on
   assert.equal(alreadyOpened.caches.leaked, 2);
   assert.equal(alreadyOpened.welcomeCacheUnopened, false);
   assert.equal(grantWelcomeCache(alreadyOpened), false);
+  // Two guests that each opened their welcome cache, merged into a fresh account: one drop total.
+  const g1 = wallet(); grantWelcomeCache(g1); g1.caches.leaked--; g1.welcomeCacheUnopened = false;
+  const g2 = wallet(); grantWelcomeCache(g2); g2.caches.leaked--; g2.welcomeCacheUnopened = false;
+  const twoOpened = mergeWallets(wallet(), g1, g2);
+  assert.equal(twoOpened.caches.leaked, 0);
+  assert.equal(twoOpened.welcomeCacheGranted, true);
+  // Paid leaked caches survive when the extra welcome drop is still unopened.
+  const paid = wallet(3); grantWelcomeCache(paid);
+  const opened = wallet(); grantWelcomeCache(opened); opened.caches.leaked--; opened.welcomeCacheUnopened = false;
+  assert.equal(mergeWallets(opened, paid).caches.leaked, 3);
   const old = mergeWallets(wallet(4), wallet(2));
   assert.equal(grantWelcomeCache(old), true);
   assert.equal(old.caches.leaked, 7);

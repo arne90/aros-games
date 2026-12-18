@@ -264,8 +264,11 @@ function RoomSettingsPanel({ snapshot, busy, count, onAddBots, onSettings, onThe
                   <button type="button" className={stepBtn} aria-label="Fewer Black Hats" disabled={busy || settings.blackBonus <= settings.minBlackBonus}
                     onClick={() => onSettings({ blackBonus: settings.blackBonus - 1 })}><Minus className="h-4 w-4" /></button>
                   <span className={`min-w-[5.5rem] text-center font-mono text-sm ${t.text}`}>Black Hats: {settings.teamCounts.black}</span>
-                  <button type="button" className={stepBtn} aria-label="More Black Hats" disabled={busy || settings.blackBonus >= settings.maxBlackBonus}
-                    onClick={() => onSettings({ blackBonus: settings.blackBonus + 1 })}><Plus className="h-4 w-4" /></button>
+                  {/* Base mixes already sit at the White-majority limit; only show "+" if a table size ever allows it. */}
+                  {(settings.maxBlackBonus > 0 || settings.blackBonus < 0) && (
+                    <button type="button" className={stepBtn} aria-label="More Black Hats" disabled={busy || settings.blackBonus >= settings.maxBlackBonus}
+                      onClick={() => onSettings({ blackBonus: settings.blackBonus + 1 })}><Plus className="h-4 w-4" /></button>
+                  )}
                 </div>
                 {deck && (
                   <div className="flex items-center gap-2" role="group" aria-label="Exploit deck adjustment">

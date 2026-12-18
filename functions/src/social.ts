@@ -51,10 +51,12 @@ export function mergeWallets(account: Progress, ...legacy: Progress[]): Progress
   const wallets = [account, ...legacy];
   const grants = wallets.filter((wallet) => wallet.welcomeCacheGranted);
   const unopened = grants.filter((wallet) => wallet.welcomeCacheUnopened).length;
-  // Preserve paid/earned caches. Keep one unopened welcome cache only if none of
-  // the merged wallets has already opened its welcome cache.
+  // A merged account keeps exactly one welcome cache in total. Each extra grant is
+  // taken back from the leaked caches (opened or not), floored at zero so paid or
+  // earned caches are only touched when the extra welcome drops were already used.
   const welcomeCacheUnopened = unopened > 0 && unopened === grants.length;
-  caches[WELCOME_CACHE_TIER] -= unopened - Number(welcomeCacheUnopened);
+  const extraGrants = Math.max(0, grants.length - 1);
+  caches[WELCOME_CACHE_TIER] = Math.max(0, caches[WELCOME_CACHE_TIER] - extraGrants);
   const achievements = [...new Set(wallets.flatMap((wallet) => wallet.achievements))];
   const earned = newlyMet(stats, achievements);
   caches.encrypted += earned.length;
