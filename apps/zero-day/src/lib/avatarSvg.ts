@@ -1,7 +1,7 @@
 import { createAvatar } from '@dicebear/core';
 import { avataaars } from '@dicebear/collection';
 import type { Equip } from '@/lib/characters';
-import { ARCHETYPES, BACKDROPS, isHeadgearHidden, type Archetype } from '@/lib/avatarArchetypes';
+import { ARCHETYPES, BACKDROPS, type Archetype } from '@/lib/avatarArchetypes';
 
 // Shared 280×280 canvas: x=140 is the centerline, eyes sit at y=112, shoulders start at y=200.
 
@@ -41,14 +41,18 @@ const HAIR_TOPS: Record<string, string> = {
   locs: 'dreads',
   dread: 'dreads01',
   flowers: 'frida',
-  hijab: 'hijab',
-  turban: 'turban',
   shavedsides: 'shavedSides',
   bighair: 'bigHair',
   dreads2: 'dreads02',
 };
 
-// Winter hats are avataaars tops too: they replace the hair, and take the outfit tint as hat colour.
+// Free-standing head coverings: drawn instead of any hair, in the outfit tint, below the eyewear.
+const COVERING_TOPS: Record<string, string> = {
+  hijab: 'hijab',
+  turban: 'turban',
+};
+
+// Winter hats use the outfit tint and keep hair below the rim.
 const WINTER_TOPS: Record<string, string> = {
   winterhat1: 'winterHat1',
   winterhat2: 'winterHat02',
@@ -161,6 +165,7 @@ const PUPILS: Record<string, readonly Pupil[]> = {
   winkWacky: [[1, 82, 22, 6.6]],
   squint: [[0, 30, 23, 6.2], [1, 82, 23, 6.2]],
 };
+export const hasVisibleIris = (eyeShape: string): boolean => Object.prototype.hasOwnProperty.call(PUPILS, eyeShape);
 type EyeTint = string | readonly [string, string];
 
 const NATURAL_IRIS = '#57351f';
@@ -543,7 +548,6 @@ const HAIR_FIT: Record<string, HairFit> = {
   waves: { top: 16, h70: 70, h110: 86 }, curls: { top: 10, h70: 98, h110: 100 }, afro: { top: 0, h70: 106, h110: 116 },
   afroband: { top: 0, h70: 121, h110: 132 }, bun: { top: 0, h70: 56, h110: 59 }, locs: { top: 14, h70: 87, h110: 93 },
   dread: { top: 19, h70: 60, h110: 60 }, flowers: { top: 12, h70: 73, h110: 76 }, mohawk: { top: 8, h70: 56, h110: 58 },
-  hijab: { top: 19, h70: 70, h110: 75 }, turban: { top: 25, h70: 76, h110: 80 },
   shavedsides: { top: 10, h70: 58, h110: 62 }, bighair: { top: 12, h70: 102, h110: 106 }, dreads2: { top: 14, h70: 72, h110: 82 },
 };
 
@@ -636,7 +640,7 @@ const anchor = (name: string, x: number, y: number, inner: string) =>
   `<g class="zd-${name}" style="transform-box:view-box;transform-origin:${x}px ${y}px">${inner}</g>`;
 
 export const PORTRAIT_LAYERS = [
-  'backdrop', 'glow', 'back', 'body', 'outfit', 'neck', 'face', 'face-marks', 'hair', 'eyewear', 'headgear', 'held', 'frame',
+  'backdrop', 'glow', 'back', 'body', 'outfit', 'neck', 'face', 'face-marks', 'hair', 'covering', 'eyewear', 'headgear', 'held', 'frame',
 ] as const;
 
 const GLOWS: Record<string, string> = {
@@ -694,9 +698,9 @@ export function namespaceAvatarIds(svg: string, prefix: string): string {
 export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; beard: string; outfit: string; eye?: EyeTint }, animate = false): string {
   const type = ARCHETYPES[e.base] ?? ARCHETYPES.generic;
   const fem = e.body === 'f';
-  const visibleHead = !isHeadgearHidden(e.hair, e.head) ? e.head : 'none';
-  const winter = WINTER_TOPS[visibleHead];
-  const top = HAIR_TOPS[e.hair];
+  const covering = COVERING_TOPS[e.head];
+  const winter = WINTER_TOPS[e.head];
+  const top = covering ?? HAIR_TOPS[e.hair];
   const beard = BEARDS[e.beard ?? 'none'];
   const outfitColor = LIGHT_UNDERSHIRT.has(e.outfit) ? '#f4f4f0' : colors.outfit;
   const brows = e.brows ?? 'defaultNatural';
@@ -709,6 +713,7 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     seed: e.base,
     top: top ? [top] : undefined,
     topProbability: top ? 100 : 0,
+    hatColor: covering ? [hex(colors.outfit)] : undefined,
     hairColor: [hex(colors.hair)],
     accessories: ACCESSORIES[e.eyes] ? [ACCESSORIES[e.eyes]] : undefined,
     accessoriesProbability: ACCESSORIES[e.eyes] ? 100 : 0,
@@ -753,9 +758,10 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     + translated(112, 122, parts.get('translate(104 122)') ?? '')
     + eyes + anchor('brows', 140, 99, translated(84, 82, browArt));
 
-  const hairInner = translated(7, 0, parts.get('translate(-1)') ?? '') + hairOverlay(e.hair, colors.hair);
-  const hatArt = winter ? translated(7, 0, diceBearParts({ ...options, top: [winter], topProbability: 100, hatColor: [hex(colors.outfit)] }).get('translate(-1)') ?? '') : headgearOverlay(visibleHead);
-  const hat = fitHeadgear(visibleHead, e.hair, hatArt);
+  const topArt = translated(7, 0, parts.get('translate(-1)') ?? '');
+  const hairInner = covering ? '' : topArt + hairOverlay(e.hair, colors.hair);
+  const hatArt = winter ? translated(7, 0, diceBearParts({ ...options, top: [winter], topProbability: 100, hatColor: [hex(colors.outfit)] }).get('translate(-1)') ?? '') : headgearOverlay(e.head);
+  const hat = fitHeadgear(e.head, e.hair, hatArt);
   const hair = hat.clip
     ? `<defs><clipPath id="underhat"><path d="${hat.clip}"/></clipPath></defs><g clip-path="url(#underhat)">${hairInner}</g>`
     : hairInner;
@@ -769,8 +775,9 @@ export function buildAvatarSvg(e: Equip, colors: { skin: string; hair: string; b
     neck: e.outfit === 'turtleneck' ? '' : NECK_SHADOW,
     face,
     'face-marks': ageOverlay(Math.min(4, Math.max(0, Number(e.age) || 0))) + faceMarkOverlay(e.faceMark, colors.skin) + blushOverlay(makeup)
-      + translated(84, 90, tear) + earringsOverlay(e.earrings ?? 'none'),
+      + translated(84, 90, tear) + (e.head === 'hijab' ? '' : earringsOverlay(e.earrings ?? 'none')),
     hair,
+    covering: covering ? topArt : '',
     eyewear: translated(70, 42, parts.get('translate(62 42)') ?? '') + eyewearOverlay(e.eyes),
     headgear: hat.svg,
     held: heldOverlay(e.held, colors.skin),

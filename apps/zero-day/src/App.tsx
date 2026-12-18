@@ -43,6 +43,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [showRules, setShowRules] = useState(false);
+  const closeRules = useCallback(() => setShowRules(false), []);
   const [latestEmote, setLatestEmote] = useState<EmoteEvent | null>(null);
   const [pending, setPending] = useState<string | null>(null);
   const [profile, setProfile] = useState(() => ({ name: loadHandle() }));
@@ -526,11 +527,7 @@ export default function App() {
         {screen === 'home' && <Footer />}
 
         {showRules && (
-          <div className="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50" onClick={() => setShowRules(false)}>
-            <div className="max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
-              <HowToPlay theme="terminal" onThemeChange={() => {}} canChangeTheme={false} />
-            </div>
-          </div>
+          <HowToPlay theme="terminal" onThemeChange={() => {}} canChangeTheme={false} onClose={closeRules} />
         )}
 
         {market && (wallet ? (

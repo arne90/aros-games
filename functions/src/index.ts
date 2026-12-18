@@ -29,7 +29,7 @@ import { canRedeemInvite, claimableLegacyWallets, firstGameReferrer, grantWelcom
 import type { Transaction } from 'firebase-admin/firestore';
 import {
   type Stats, type Layer, type AchievementId, HAIR_TINTS, OUTFIT_TINTS, SKIN_TONES,
-  OPTION_FIELDS, LAYERS, BTC_PAYOUT, getItem, itemsByLayer, sanitizeEquip, normalizeStats, grantGameRewards,
+  OPTION_FIELDS, LAYERS, BTC_PAYOUT, getItem, itemsByLayer, sanitizeEquip, normalizeLegacyEquip, normalizeStats, grantGameRewards,
   CACHE_TIERS, CACHE_HISTORY_LIMIT, PITY_THRESHOLD, isCacheTier, isCacheItem, craftPriceOf, rollCache,
   type CacheInventory, STARTER_ITEMS, WELCOME_CACHE_TIER,
 } from './catalog';
@@ -229,7 +229,7 @@ function readWallet(id: string, data: FirebaseFirestore.DocumentData): WalletRow
     id,
     btc: count(data.btc),
     owned: Array.isArray(data.owned) ? data.owned as string[] : [],
-    equipped: (data.equipped as Record<string, string>) ?? {},
+    equipped: normalizeLegacyEquip(data.equipped) as Record<string, string>,
     stats: normalizeStats(data.stats),
     achievements: Array.isArray(data.achievements) ? data.achievements as AchievementId[] : [],
     caches: {
@@ -349,7 +349,7 @@ function readPlayers(snap: FirebaseFirestore.QuerySnapshot, roomId: string): Pla
       is_host: Boolean(d.is_host),
       alive: d.alive !== false,
       wallet_id: (d.wallet_id as string | null) ?? null,
-      equipped: (d.equipped as Record<string, string> | null) ?? {},
+      equipped: normalizeLegacyEquip(d.equipped) as Record<string, string>,
       is_bot: Boolean(d.is_bot),
       afk: d.afk === true,
       afk_marked_at: d.afk_marked_at?.toMillis?.() ?? 0,
@@ -549,10 +549,10 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
         const result = await db.runTransaction(async (tx) => {
           const wallet = directWallet(walletId, (await tx.get(ref)).data());
           const owned = new Set(wallet.owned);
-          const raw = body.equip as Record<string, unknown> | undefined;
-          const equipped = sanitizeEquip(raw, owned);
+          const raw = normalizeLegacyEquip(body.equip);
+          const equipped = sanitizeEquip(body.equip, owned);
           for (const layer of LAYERS) {
-            if (raw?.[layer] != null && raw[layer] !== equipped[layer]) {
+            if (raw[layer] != null && raw[layer] !== equipped[layer]) {
               return { error: `You do not own that ${layer}.` };
             }
           }

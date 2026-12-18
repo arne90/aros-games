@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Crown, LogOut, Play, Users, Copy, Check, BookOpen, Bot, Plus, Minus, ScrollText, Scale } from 'lucide-react';
 import { Snapshot, SettingsChange } from '@/lib/types';
@@ -45,6 +45,7 @@ interface Props {
 export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAddBots, onSettings, busy, error, code }: Props) {
   const [copied, setCopied] = useState(false);
   const [showRules, setShowRules] = useState(false);
+  const closeRules = useCallback(() => setShowRules(false), []);
   const t = themeOrDefault(snapshot.theme);
   const isHost = snapshot.you.isHost;
   const count = snapshot.players.length;
@@ -182,15 +183,12 @@ export function Lobby({ snapshot, onStart, onLeave, onThemeChange, onKick, onAdd
       <Footer />
 
       {showRules && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center p-4 z-50 overflow-y-auto" onClick={() => setShowRules(false)}>
-          <div onClick={(e) => e.stopPropagation()} className="flex items-center justify-center max-h-[90vh] overflow-y-auto">
-            <HowToPlay
-              theme={snapshot.theme}
-              onThemeChange={onThemeChange}
-              canChangeTheme={isHost}
-            />
-          </div>
-        </div>
+        <HowToPlay
+          theme={snapshot.theme}
+          onThemeChange={onThemeChange}
+          canChangeTheme={isHost}
+          onClose={closeRules}
+        />
       )}
     </div>
   );

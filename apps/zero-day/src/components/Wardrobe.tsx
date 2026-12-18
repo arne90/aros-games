@@ -7,7 +7,7 @@ import type { Equip, WalletData } from '@/lib/types';
 import {
   ACHIEVEMENTS, canWear, CLOTHING_GRAPHICS, craftPriceOf, itemsByLayer, randomizeLook, RARITIES, RARITY_STYLE, type Item, type RandomizeScope,
 } from '@/lib/cosmetics';
-import { isHeadgearHidden } from '@/lib/avatarArchetypes';
+import { hasVisibleIris } from '@/lib/avatarSvg';
 import { CharacterCard, CharacterTitle } from './CharacterCard';
 import BlackMarket, { type CacheActions } from './BlackMarket';
 
@@ -129,7 +129,6 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
               <div className="truncate text-base font-bold text-white sm:text-lg lg:text-2xl">{type.name}</div>
               <CharacterTitle title={shown.title} animate />
               <div className="truncate text-xs text-slate-400 sm:text-sm">{type.blurb}</div>
-              {isHeadgearHidden(shown.hair, shown.head) && <p className="mt-1 text-[11px] text-slate-400">Headwear is hidden under this hairstyle’s head covering.</p>}
               {preview ? (
                 <div className="mt-3 flex flex-wrap items-center gap-2 lg:justify-center">
                   <span className={`w-full text-[11px] font-semibold uppercase tracking-wide ${RARITY_STYLE[preview.rarity].text}`}>{RARITY_STYLE[preview.rarity].label}</span>
@@ -195,6 +194,9 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
 
             <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 sm:px-6">
               {layer === 'hair' && swatches('hairTint', 'Hair color', HAIR_COLORS)}
+              {layer === 'hair' && shown.head !== 'none' && (
+                <p className="mb-3 text-[11px] text-slate-400">Headwear may cover your hair on the preview. Thumbnails below show each hairstyle without it.</p>
+              )}
               {layer === 'beard' && swatches('beardTint', 'Beard color', HAIR_COLORS)}
               {layer === 'outfit' && swatches('outfitTint', 'Outfit color', OUTFIT_COLORS)}
               {layer === 'outfit' && equip.outfit === 'graphictee' && !preview && (
@@ -224,13 +226,6 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
                     <p className="mt-1.5 text-[11px] text-slate-500">Sets a matching free starting look. Every hairstyle, beard and outfit still works with both.</p>
                   </div>
                   {swatches('skin', 'Skin tone', SKINS)}
-                  {swatches('eyeColor', 'Eye color', { default: '#262626', ...EYE_COLORS,
-                    heterochromia: `linear-gradient(90deg, ${EYE_COLORS[shown.eyeColorLeft ?? ''] ?? EYE_COLORS.cyan} 50%, ${EYE_COLORS[shown.eyeColorRight ?? ''] ?? EYE_COLORS.amber} 50%)`,
-                  })}
-                  {shown.eyeColor === 'heterochromia' && <>
-                    {swatches('eyeColorLeft', 'Left eye (on screen)', EYE_COLORS)}
-                    {swatches('eyeColorRight', 'Right eye (on screen)', EYE_COLORS)}
-                  </>}
                   <div className="max-w-md">
                     <div className="mb-2 flex items-baseline justify-between">
                       <h3 className="text-sm font-semibold text-slate-200">Age</h3>
@@ -253,10 +248,24 @@ export default function Wardrobe({ equip, wallet, onBuy, onCraft, onBuyCache, on
                   {visibleItems.length === 0 && <p className="my-5 text-sm text-slate-400">No wearable items in this category yet.</p>}
                   <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-3 xl:grid-cols-5">
                     {visibleItems.map((item) => (
-                      <Tile key={item.id} item={item} equip={shown} owned={owns(item)} active={shown[item.layer] === item.id}
+                      <Tile key={item.id} item={item} equip={item.layer === 'hair' ? { ...shown, head: 'none' } : shown} owned={owns(item)} active={shown[item.layer] === item.id}
                         disabled={pending !== null} unlockLabel={unlockLabel(item)} onClick={() => select(item)} />
                     ))}
                   </div>
+                  {layer === 'eyeShape' && (
+                    <div className="mt-3">
+                      {swatches('eyeColor', 'Eye color', { default: '#262626', ...EYE_COLORS,
+                        heterochromia: `linear-gradient(90deg, ${EYE_COLORS[shown.eyeColorLeft ?? ''] ?? EYE_COLORS.cyan} 50%, ${EYE_COLORS[shown.eyeColorRight ?? ''] ?? EYE_COLORS.amber} 50%)`,
+                      })}
+                      {shown.eyeColor === 'heterochromia' && <>
+                        {swatches('eyeColorLeft', 'Left eye (on screen)', EYE_COLORS)}
+                        {swatches('eyeColorRight', 'Right eye (on screen)', EYE_COLORS)}
+                      </>}
+                      {!hasVisibleIris(shown.eyeShape ?? 'default') && (
+                        <p className="text-[11px] text-slate-400">This eye shape has no visible iris, so eye color won’t show.</p>
+                      )}
+                    </div>
+                  )}
                 </>
               )}
             </div>

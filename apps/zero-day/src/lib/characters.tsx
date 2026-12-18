@@ -1,5 +1,6 @@
 import { type CSSProperties, useId, useMemo, useState } from 'react';
 import { buildAvatarSvg, namespaceAvatarIds } from '@/lib/avatarSvg';
+import { LAYER_DEFAULTS, normalizeLegacyEquip } from '@catalog';
 
 export interface Equip {
   base: string;
@@ -36,8 +37,8 @@ export interface Equip {
 export const DEFAULT_EQUIP: Equip = {
   base: 'generic',
   skin: 'tone2',
-  hair: 'short',
-  head: 'none',
+  hair: LAYER_DEFAULTS.hair,
+  head: LAYER_DEFAULTS.head,
   eyes: 'none',
   outfit: 'hoodie',
   held: 'none',
@@ -65,7 +66,7 @@ export const DEFAULT_EQUIP: Equip = {
 };
 
 export function mergeEquip(e: Partial<Equip> | null | undefined): Equip {
-  return { ...DEFAULT_EQUIP, ...(e ?? {}) };
+  return { ...DEFAULT_EQUIP, ...(normalizeLegacyEquip(e) as Partial<Equip>) };
 }
 
 export const SKINS: Record<string, string> = {
