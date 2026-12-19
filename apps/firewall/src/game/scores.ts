@@ -1,5 +1,6 @@
 export const SCORE_KEY = 'aros-arcade:scores:firewall';
-const SOUND_KEY = 'aros-arcade:sound:firewall';
+// Shared with the arcade hub, so one sound switch covers every cabinet.
+const SOUND_KEY = 'aros-arcade:sound';
 export const LIMIT = 10;
 export type Score = { initials: string; score: number; at: string };
 

@@ -34,6 +34,9 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Firewall engine tests
+        run: npm test
+
       - name: Build game server
         run: npm --prefix functions run build
 

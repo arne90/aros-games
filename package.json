@@ -15,6 +15,7 @@
     "build:hub": "npm run build -w @aros-games/hub",
     "build:zero-day": "npm run build -w @aros-games/zero-day",
     "build:firewall": "npm run build -w @aros-games/firewall",
+    "test": "npm test -w @aros-games/firewall",
     "typecheck": "npm run typecheck -w @aros-games/firebase && npm run typecheck -w @aros-games/auth && npm run typecheck -w @aros-games/zero-day && npm run typecheck -w @aros-games/hub && npm run typecheck -w @aros-games/firewall",
     "lint": "npm run lint -w @aros-games/zero-day && npm run lint -w @aros-games/hub && npm run lint -w @aros-games/firewall"
   },
