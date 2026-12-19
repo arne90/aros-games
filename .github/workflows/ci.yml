@@ -42,5 +42,5 @@ jobs:
 
       # Build with placeholder Firebase config: this only proves the clients compile and assemble.
       # The production build (with real config) happens in deploy.yml.
-      - name: Build hub, game client and hosting folder
+      - name: Build all arcade apps and assemble Hosting
         run: npm run build

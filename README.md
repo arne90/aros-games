@@ -8,6 +8,7 @@ Monorepo for games on [games.aros.com.co](https://games.aros.com.co/), served by
 | --- | --- |
 | `/` | Arcade hub (`apps/hub`) |
 | `/zero-day/` | Zero Day social deduction (`apps/zero-day`) |
+| `/firewall/` | Firewall (`apps/firewall`) |
 
 ## Packages
 
@@ -47,7 +48,7 @@ In another terminal, run:
 VITE_GAME_API_URL=http://127.0.0.1:5001/demo-zeroday/europe-west1/game npm run dev:zero-day
 ```
 
-Open `http://127.0.0.1:4821/zero-day/`. With the local API URL, Vite's development server connects to the Auth emulator on port 9099 without production Firebase credentials. Run `npm run dev:hub` separately to open the hub at `http://127.0.0.1:4820/`; use the assembled Hosting build to test navigation between the two apps on one origin.
+Open `http://127.0.0.1:4821/zero-day/`. With the local API URL, Vite's development server connects to the Auth emulator on port 9099 without production Firebase credentials. Run `npm run dev:firewall` for Firewall at `http://127.0.0.1:4822/firewall/`. Run `npm run dev:hub` separately to open the hub at `http://127.0.0.1:4820/`; use the assembled Hosting build to test navigation between the two apps on one origin.
 
 ## Shipping
 
