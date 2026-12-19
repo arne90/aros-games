@@ -104,12 +104,12 @@ export function App() {
   const resultTitle = useRef<HTMLHeadingElement>(null);
   const againButton = useRef<HTMLButtonElement>(null);
 
-  const initialsPending = lastRun !== undefined && scores.includes(lastRun) && !saved;
+  const initialsPending = lastRun !== undefined && !saved && scores.some((row) => row.at === lastRun.at && row.score === lastRun.score);
   const field = useField(setHud, setPhase, (result) => {
     // Record a qualifying score right away, so closing the page on GAME OVER doesn't lose it.
     // Non-qualifiers still rewrite the same normalized top ten; no other run data is stored.
     const entry: Score = { initials: 'AAA', score: result.score, at: new Date().toISOString() };
-    board.current = placeScore(board.current, entry);
+    board.current = placeScore(readScores(), entry);
     writeScores(board.current);
     setScores(board.current);
     setLastRun(entry);
@@ -137,7 +137,9 @@ export function App() {
   function saveInitials(initials: string) {
     if (lastRun === undefined || !initialsPending) return;
     const entry = { ...lastRun, initials };
-    board.current = board.current.map((row) => row === lastRun ? entry : row);
+    const same = (row: Score) => row.at === lastRun.at && row.score === lastRun.score && row.initials === lastRun.initials;
+    const latest = readScores();
+    board.current = latest.some(same) ? latest.map((row) => same(row) ? entry : row) : placeScore(latest, entry);
     writeScores(board.current);
     setScores(board.current);
     setLastRun(entry);
@@ -160,10 +162,10 @@ export function App() {
       </div>
       <div className="machine-layout">
         <section className="cabinet" aria-label="Firewall cabinet">
-          <div className="hud" aria-label="Run stats">
+          <div className="hud" role="group" aria-label="Run stats">
             <div className="readout"><span>SCORE</span><strong data-testid="score">{digits(hud.score, 5)}</strong></div>
             <div className="readout"><span>COMBO</span><strong>×{hud.multiplier}<small>{hud.combo} HIT</small></strong></div>
-            <div className="readout integrity"><span>INTEGRITY</span><strong aria-label={`${hud.integrity} of ${MAX_INTEGRITY}`}><span className="integrity-cells" aria-hidden="true">{Array.from({ length: MAX_INTEGRITY }, (_, i) => <i key={i} className={i < hud.integrity ? 'full' : ''} />)}</span></strong></div>
+            <div className="readout integrity"><span>INTEGRITY</span><strong><span className="sr-only">{hud.integrity} of {MAX_INTEGRITY}</span><span className="integrity-cells" aria-hidden="true">{Array.from({ length: MAX_INTEGRITY }, (_, i) => <i key={i} className={i < hud.integrity ? 'full' : ''} />)}</span></strong></div>
             <button type="button" className="utility pause" aria-label="Pause game" disabled={phase !== 'playing'} onClick={() => field.pause.current()}>Ⅱ</button>
           </div>
           <div className={`stage ${phase === 'over' ? 'result-stage' : ''}`} tabIndex={-1} ref={stage} role="group" aria-label="Packet playfield">
