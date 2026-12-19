@@ -2,7 +2,7 @@ name: Deploy
 
 # A merge to main ships everything. Order:
 #   checks  -> the same CI as pull requests
-#   prepare -> fail fast: required secrets present, hub and client build with real config
+#   prepare -> fail fast: required secrets present, all arcade apps build with real config
 #   server  -> Cloud Function + Firestore rules
 #   hosting -> Firebase Hosting (games.aros.com.co)
 # Nothing is deployed unless checks and prepare pass, so a missing secret can't ship a broken game.
@@ -67,7 +67,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build hub and game client (production config)
+      - name: Build and assemble arcade apps (production config)
         run: npm run build
         env:
           VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
