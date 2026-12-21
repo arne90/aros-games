@@ -1,25 +1,24 @@
-import { CharacterAvatar, mergeEquip, type CharacterMood } from '@/lib/characters';
+import { CharacterAvatar, type CharacterMood } from '@/lib/characters';
 import { itemFor } from '@/lib/cosmetics';
 import type { Equip } from '@/lib/types';
 import '@/cosmetics.css';
 import '@/living.css';
 
-export function CharacterCard({ equip, size = 64, animate = false, className, live = false, mood }: {
+export function CharacterCard({ equip, size = 64, animate = false, className, live = false, mood, quiet = false }: {
   equip?: Partial<Equip>;
   size?: number;
   animate?: boolean;
   className?: string;
   live?: boolean;
   mood?: CharacterMood;
+  quiet?: boolean;
 }) {
-  const look = mergeEquip(equip);
-
   return (
     <span
       className={`zd-cosmetic-card relative isolate block shrink-0 ${animate && !live ? 'zd-avatar-bob' : ''} ${className ?? ''}`}
       style={{ width: size, height: size }}
     >
-      <CharacterAvatar equip={look} size={size} live={live} animate={animate} mood={mood} className="block !w-full !h-full" />
+      <CharacterAvatar equip={equip} size={size} live={live} animate={animate} mood={mood} quiet={quiet} className="block !w-full !h-full" />
     </span>
   );
 }

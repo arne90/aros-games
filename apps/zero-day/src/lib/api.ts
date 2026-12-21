@@ -1,4 +1,4 @@
-import { CacheOpenResult, Session, Snapshot, WalletData } from './types';
+import { CacheOpenResult, Session, Snapshot, SnapshotUnchanged, WalletData } from './types';
 import { GAME_API_URL, isGameApiConfigured } from './gameApi';
 import { CACHE_TIER_IDS, CACHE_TIERS } from '@catalog';
 import { getFirebaseAuth } from '@aros-games/firebase';
@@ -20,7 +20,7 @@ function requireGameApi(): string {
   return GAME_API_URL;
 }
 
-async function post(body: Record<string, unknown>, expectedAccount?: string | null): Promise<Response> {
+async function post(body: Record<string, unknown>, expectedAccount?: string | null, signal?: AbortSignal): Promise<Response> {
   const url = requireGameApi();
   const config = readFirebaseConfig();
   const auth = config && getFirebaseAuth(config);
@@ -33,7 +33,7 @@ async function post(body: Record<string, unknown>, expectedAccount?: string | nu
   if (user && !user.isAnonymous && 'walletId' in body) body.guestWalletId = readLegacyGuestWallet();
   try {
     if (user) headers.Authorization = `Bearer ${await user.getIdToken()}`;
-    return await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+    return await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
   } catch {
     throw new Error('Could not reach the game server. Check your connection.');
   }
@@ -98,6 +98,32 @@ export async function callGame(
     if (typeof body.code !== 'string' || typeof body.status !== 'string' || !Array.isArray(body.players)) {
       throw new Error('The server sent an unexpected response shape.');
     }
+  }
+  return body as unknown as Snapshot & Record<string, unknown>;
+}
+
+/** Polls the room. Pass the last known `rev` to get `{ unchanged: true, rev }` when nothing changed. */
+export async function fetchSnapshot(
+  session: Session,
+  rev?: string,
+  signal?: AbortSignal,
+): Promise<(Snapshot & Record<string, unknown>) | SnapshotUnchanged> {
+  const res = await post({ action: 'snapshot', code: session.code, token: session.token, ...(rev ? { rev } : {}) }, undefined, signal);
+  let body: Record<string, unknown>;
+  try {
+    body = await res.json();
+  } catch {
+    throw new Error(`The server sent an unreadable response (${res.status}).`);
+  }
+  if (!res.ok) {
+    throw new GameApiError(String(body.error ?? `Request failed (${res.status})`), res.status);
+  }
+  if (body.unchanged === true) {
+    if (typeof body.rev !== 'string') throw new Error('The server sent an unexpected response shape.');
+    return { unchanged: true, rev: body.rev };
+  }
+  if (typeof body.code !== 'string' || typeof body.status !== 'string' || !Array.isArray(body.players)) {
+    throw new Error('The server sent an unexpected response shape.');
   }
   return body as unknown as Snapshot & Record<string, unknown>;
 }
