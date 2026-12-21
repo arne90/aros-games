@@ -1,4 +1,4 @@
-import { type CSSProperties, useId, useMemo, useState } from 'react';
+import { memo, useEffect, useId, useMemo, useRef } from 'react';
 import { buildAvatarSvg, namespaceAvatarIds } from '@/lib/avatarSvg';
 import { LAYER_DEFAULTS, normalizeLegacyEquip } from '@catalog';
 
@@ -215,52 +215,85 @@ const EXPRESSIONS = {
 
 export type CharacterMood = keyof typeof EXPRESSIONS;
 
-function LivePortrait({ svg, label, size, className, live, mood }: {
+function LivePortrait({ svg, label, size, className, live, mood, quiet }: {
   svg: string;
   label: string;
   size: number;
   className: string;
   live: boolean;
   mood?: CharacterMood;
+  quiet: boolean;
 }) {
   const id = useId();
+  const ref = useRef<HTMLSpanElement>(null);
   const markup = useMemo(() => ({
     __html: namespaceAvatarIds(svg, `zd-avatar-${id.replace(/:/g, '')}`),
   }), [id, svg]);
-  const [timing] = useState(() => {
-    const doubleBlink = Math.random() < 0.45;
-    const blink = (4 + Math.random() * 3) * (doubleBlink ? 2 : 1);
-    const glance = 7 + Math.random() * 6;
-    return {
-      '--zd-blink-period': `${blink}s`,
-      '--zd-blink-delay': `${-Math.random() * blink}s`,
-      '--zd-glance-period': `${glance}s`,
-      '--zd-glance-delay': `${-Math.random() * glance}s`,
-      '--zd-breath-delay': `${-Math.random() * 4}s`,
-      '--zd-blink-name': doubleBlink ? 'zd-portrait-double-blink' : 'zd-portrait-blink',
+  // Focused portraits keep a static gaze instead of glancing.
+  const glances = mood !== 'focused';
+
+  // Occasional blink/glance by toggling attributes only (no React renders).
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !live || quiet) return;
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let timer: number | undefined;
+    let restore: number | undefined;
+    const clear = () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(restore);
+      timer = restore = undefined;
+      delete el.dataset.blink;
+      delete el.dataset.glance;
     };
-  });
+    const schedule = () => {
+      timer = window.setTimeout(() => {
+        if (document.hidden || motion.matches) return schedule();
+        const glance = glances && Math.random() < 0.3;
+        if (glance) el.dataset.glance = Math.random() < 0.5 ? 'l' : 'r';
+        else el.dataset.blink = '';
+        restore = window.setTimeout(() => {
+          delete el.dataset.blink;
+          delete el.dataset.glance;
+        }, glance ? 900 + Math.random() * 600 : 130);
+        schedule();
+      }, 2500 + Math.random() * 5500);
+    };
+    const onChange = () => { clear(); if (!document.hidden && !motion.matches) schedule(); };
+    document.addEventListener('visibilitychange', onChange);
+    motion.addEventListener('change', onChange);
+    onChange();
+    return () => {
+      clear();
+      document.removeEventListener('visibilitychange', onChange);
+      motion.removeEventListener('change', onChange);
+    };
+  }, [live, quiet, glances]);
 
   return (
     <span
+      ref={ref}
       role="img"
       aria-label={label}
       className={`zd-live-portrait block ${className}`}
       data-live={live || undefined}
+      data-quiet={quiet || undefined}
       data-mood={mood}
-      style={{ width: size, height: size, ...timing } as CSSProperties}
+      style={{ width: size, height: size }}
       dangerouslySetInnerHTML={markup}
     />
   );
 }
 
-export function CharacterAvatar({ equip, size = 64, className, live = false, animate = false, mood }: {
-  equip: Equip;
+function CharacterAvatarImpl({ equip, size = 64, className, live = false, animate = false, mood, quiet = false }: {
+  equip: Partial<Equip> | null | undefined;
   size?: number;
   className?: string;
   live?: boolean;
   animate?: boolean;
   mood?: CharacterMood;
+  /** Seat author sets this for non-active/dead seats: no idle, blink or glance. */
+  quiet?: boolean;
 }) {
   const e = { ...mergeEquip(equip), ...(live && mood ? EXPRESSIONS[mood] : undefined) };
   const key = JSON.stringify([e.base, e.skin, e.hair, e.head, e.eyes, e.outfit, e.held, e.hairTint, e.outfitTint, e.beard, e.beardTint, e.eyeShape, e.brows, e.mouth, e.makeup, e.earrings, e.age, e.body, e.eyeColor, e.eyeColorLeft, e.eyeColorRight, e.pattern, e.faceMark, e.clothingGraphic, e.backdrop, e.glow, e.frame]);
@@ -277,9 +310,9 @@ export function CharacterAvatar({ equip, size = 64, className, live = false, ani
   const inline = live || animate;
   const src = useMemo(() => inline ? undefined : `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`, [inline, svg]);
   const label = `${BASES.find((b) => b.id === e.base)?.name ?? 'Developer'} character`;
-  const portraitClass = `shrink-0 select-none drop-shadow-[0_4px_4px_rgba(0,0,0,0.3)] ${className ?? ''}`;
+  const portraitClass = `shrink-0 select-none rounded-md shadow-[0_0_0_1px_rgba(255,255,255,0.1),0_1px_3px_rgba(0,0,0,0.35)] sm:rounded-none sm:shadow-none sm:drop-shadow-[0_4px_4px_rgba(0,0,0,0.3)] ${className ?? ''}`;
 
-  if (inline) return <LivePortrait svg={svg} label={label} size={size} className={portraitClass} live={live} mood={mood} />;
+  if (inline) return <LivePortrait svg={svg} label={label} size={size} className={portraitClass} live={live} mood={mood} quiet={quiet} />;
 
   return (
     <img
@@ -293,3 +326,14 @@ export function CharacterAvatar({ equip, size = 64, className, live = false, ani
     />
   );
 }
+
+const sameEquip = (a: Partial<Equip> | null | undefined, b: Partial<Equip> | null | undefined) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const ka = Object.keys(a) as (keyof Equip)[];
+  return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
+};
+
+export const CharacterAvatar = memo(CharacterAvatarImpl, (p, n) =>
+  sameEquip(p.equip, n.equip) && p.size === n.size && p.className === n.className
+  && p.live === n.live && p.animate === n.animate && p.mood === n.mood && p.quiet === n.quiet);

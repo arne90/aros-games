@@ -131,6 +131,14 @@ export interface Snapshot {
   settings?: RoomSettings;
   /** Nudges aimed at this player in the current phase (last ~12s). */
   nudges?: NudgeEvent[];
+  /** Opaque revision of this snapshot; older servers omit it. */
+  rev?: string;
+}
+
+/** Reply to a poll that sent the client's last `rev` and found nothing new. */
+export interface SnapshotUnchanged {
+  unchanged: true;
+  rev: string;
 }
 
 export interface Session {

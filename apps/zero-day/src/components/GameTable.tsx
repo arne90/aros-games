@@ -1,10 +1,10 @@
-import type { GameView, Snapshot } from '@/lib/types';
+import type { GameView, PublicPlayer, Snapshot } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
 import { PolicyBoard } from './PolicyBoard';
 import { SoundToggle } from './SoundToggle';
 import { useTableCues } from '@/lib/useTableCues';
 import { VoteBanner } from './TableCues';
-import { PlayerCircle } from './PlayerCircle';
+import { PlayerCircle, type SeatAction } from './PlayerCircle';
 import { Footer } from './Footer';
 import { GameLog } from './GameLog';
 import { LeadershipBar, type RoleView } from './LeadershipPlacards';
@@ -12,9 +12,9 @@ import { RoleReveal, RolePeek } from './RoleReveal';
 import { GameOver, PhaseHint, HandPanel, VotePanel, VetoPanel, PeekResult, InvestigationResult } from './PhasePanels';
 import { LockoutBanner, LockoutModal, NarratorBanner, NudgeToast, isLockedOut, useNarrationBanner, useNudgeAlert } from './TableFlair';
 import { EmoteBar, EmoteFloats, useEmoteFloats } from './Emotes';
-import { CharacterAvatar, mergeEquip } from '@/lib/characters';
+import { CharacterAvatar } from '@/lib/characters';
 import { LogOut, Power, BellRing, Loader2, VenetianMask } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 
 /** Public role state per phase. chancellorId is set at nomination and stays until the round ends. */
 function roleView(g: GameView): RoleView {
@@ -44,16 +44,15 @@ interface Props {
   latestEmote: { from: string; emoji: string } | null;
 }
 
-export function GameTable({
+export const GameTable = memo(function GameTable({
   snapshot, onMove, onEmote, onNudge, onMarkAfk, onBack, onPlayAgain, onLeave, busy, pending, error, latestEmote,
 }: Props) {
   const t = themeOrDefault(snapshot.theme);
   const g = snapshot.game!;
-  const roles = roleView(g);
+  const roles = useMemo(() => roleView(g), [g]);
   const floats = useEmoteFloats(latestEmote);
   const { vote, revoked } = useTableCues(snapshot);
-  const [confirmExecute, setConfirmExecute] = useState<string | null>(null);
-  const [confirmTargetName, setConfirmTargetName] = useState('');
+  const [confirmExecute, setConfirmExecute] = useState<PublicPlayer | null>(null);
   const [peekRole, setPeekRole] = useState(false);
 
   const you = snapshot.you;
@@ -65,11 +64,10 @@ export function GameTable({
   // Prefer explicit hasVoted — votedCount is non-null as soon as the ballot opens (even at 0).
   const myVoteIn = g.phase === 'vote' && Boolean(you.hasVoted);
 
-  const handleExecute = (playerId: string) => {
-    const target = snapshot.players.find((p) => p.id === playerId);
-    setConfirmTargetName(target?.name ?? '');
-    setConfirmExecute(playerId);
-  };
+  const handleTarget = useCallback((action: SeatAction, player: PublicPlayer) => {
+    if (action === 'execute') setConfirmExecute(player);
+    else onMove(action, { playerId: player.id });
+  }, [onMove]);
 
   return (
     <div className={`relative isolate min-h-screen ${t.bg}`}>
@@ -77,7 +75,7 @@ export function GameTable({
       <div className="zd-table-shell">
         <header className={`zd-table-header ${t.bg}`}>
           <div className="flex min-w-0 items-center gap-2">
-            {me && <CharacterAvatar equip={mergeEquip(me.equipped)} size={56} className="!w-9 !h-9 shrink-0" />}
+            {me && <CharacterAvatar equip={me.equipped} size={56} className="!w-9 !h-9 shrink-0" />}
             <div className="min-w-0">
               <div className={`text-sm font-bold leading-tight ${t.text}`}>{snapshot.code}</div>
               <div className={`truncate text-[11px] leading-tight ${t.textDim}`}>{isSpectator ? 'Locked out — watching' : 'Zero Day'}</div>
@@ -151,10 +149,7 @@ export function GameTable({
                 voteReveal={vote}
                 revoked={revoked}
                 pending={pending}
-                onNominate={(id) => onMove('nominate', { playerId: id })}
-                onPick={(id) => onMove('pick', { playerId: id })}
-                onInvestigate={(id) => onMove('investigate', { playerId: id })}
-                onExecute={handleExecute}
+                onTarget={handleTarget}
                 onMarkAfk={onMarkAfk}
                 onNudge={onNudge}
                 nudgeDisabled={lockedOut}
@@ -250,13 +245,13 @@ export function GameTable({
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className={`${t.panel} border rounded-2xl p-6 max-w-sm w-full text-center`}>
             <BellRing className="w-8 h-8 text-red-400 mx-auto" />
-            <h3 className={`text-lg font-bold ${t.text} mt-2`}>Revoke {confirmTargetName}&apos;s access?</h3>
+            <h3 className={`text-lg font-bold ${t.text} mt-2`}>Revoke {confirmExecute.name}&apos;s access?</h3>
             <p className={`text-sm ${t.textDim} mt-2`}>
               This cannot be undone. If they are the Root, White Hats win — if not, you may have just helped the Black Hats.
             </p>
             <div className="flex gap-3 mt-5">
               <button
-                onClick={() => { onMove('execute', { playerId: confirmExecute }); setConfirmExecute(null); }}
+                onClick={() => { onMove('execute', { playerId: confirmExecute.id }); setConfirmExecute(null); }}
                 className="flex-1 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl px-4 py-3"
               >
                 Revoke
@@ -273,4 +268,4 @@ export function GameTable({
       )}
     </div>
   );
-}
+});

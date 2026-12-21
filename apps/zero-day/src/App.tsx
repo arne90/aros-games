@@ -2,7 +2,8 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useGameIdentity } from '@/lib/useGameIdentity';
 import { isGameApiConfigured } from '@/lib/gameApi';
 import { loadSession, saveSession, clearSession, loadWalletId, loadHandle, saveHandle, readInvite, clearInvite, replaceGuestWallet } from '@/lib/session';
-import { callGame, callGameNoSession, callWallet, GameApiError } from '@/lib/api';
+import { callGame, callGameNoSession, callWallet, fetchSnapshot, GameApiError } from '@/lib/api';
+import { mergeSnapshot, pollDelay } from '@/lib/snapshotSync';
 import { Session, Snapshot, WalletData, Equip, SettingsChange } from '@/lib/types';
 import { SoundToggle } from '@/components/SoundToggle';
 import { useAudioUnlock, useGameSfx } from '@/lib/sfx';
@@ -59,6 +60,10 @@ export default function App() {
   const requestSequence = useRef(0);
   const appliedSequence = useRef(0);
   const lastEmoteAt = useRef<number | null>(null);
+  // Last applied server revision, plus how many polls in a row came back unchanged.
+  const lastRev = useRef<string | undefined>(undefined);
+  const quietPolls = useRef(0);
+  const latestSnapshot = useRef<Snapshot | null>(null);
 
   useAudioUnlock();
   useGameSfx(snapshot);
@@ -113,38 +118,84 @@ export default function App() {
       setLatestEmote(emote);
     }
     lastEmoteAt.current = Math.max(lastEmoteAt.current ?? 0, at);
-    setSnapshot(snap);
+    lastRev.current = typeof snap.rev === 'string' ? snap.rev : undefined;
+    // Any full update (poll or own move) means the table is active again.
+    quietPolls.current = 0;
+    // Merge outside the state updater so the poll scheduler sees the new snapshot immediately.
+    const merged = mergeSnapshot(latestSnapshot.current as (Snapshot & Record<string, unknown>) | null, snap);
+    latestSnapshot.current = merged;
+    setSnapshot(merged);
     setConnectionError(null);
   }, []);
 
-  const refresh = useCallback(async (s: Session) => {
+  const refreshOnce = useCallback(async (s: Session) => {
     const sequence = ++requestSequence.current;
     try {
-      applySnapshot(s, await callGame(s, 'snapshot'), sequence);
+      const res = await fetchSnapshot(s, lastRev.current);
+      if ('unchanged' in res) {
+        if (currentSession.current !== s || sequence < appliedSequence.current) return;
+        appliedSequence.current = sequence;
+        quietPolls.current += 1;
+        setConnectionError(null);
+        return;
+      }
+      applySnapshot(s, res, sequence);
     } catch (e) {
       if (currentSession.current !== s || sequence < appliedSequence.current) return;
       appliedSequence.current = sequence;
       // A kicked player or deleted room can no longer accept a leave action.
       // Show the connection fallback so the player can discard the invalid session.
-      if (isRoomUnavailable(e)) setSnapshot(null);
+      if (isRoomUnavailable(e)) { setSnapshot(null); latestSnapshot.current = null; lastRev.current = undefined; }
       setConnectionError(e instanceof Error ? e.message : 'Lost connection to the room.');
     }
   }, [applySnapshot]);
 
-  // Poll snapshots while in a room and the tab is visible.
+  // One snapshot request at a time: a refresh asked for while one is loading waits for it,
+  // then fetches once more so callers (e.g. after a lobby action) still see the newest state.
+  const inFlightRefresh = useRef<Promise<void> | null>(null);
+  const refreshAgain = useRef(false);
+  const refresh = useCallback(async (s: Session): Promise<void> => {
+    if (inFlightRefresh.current) {
+      refreshAgain.current = true;
+      return inFlightRefresh.current;
+    }
+    const run = (async () => {
+      do {
+        refreshAgain.current = false;
+        await refreshOnce(s);
+      } while (refreshAgain.current && currentSession.current === s);
+    })();
+    inFlightRefresh.current = run;
+    try { await run; } finally { inFlightRefresh.current = null; }
+  }, [refreshOnce]);
+
+  // Poll while in a room and the tab is visible: one request at a time, faster when it's your move.
   useEffect(() => {
     if (!session || !isGameApiConfigured) return;
-    const tick = () => {
-      if (!document.hidden) void refresh(session);
+    let timer: number | undefined;
+    let inFlight = false;
+    let stopped = false;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      if (!stopped) timer = window.setTimeout(tick, pollDelay(latestSnapshot.current, quietPolls.current));
     };
-    tick();
-    const timer = window.setInterval(tick, 1200);
-    window.addEventListener('focus', tick);
-    document.addEventListener('visibilitychange', tick);
+    async function tick() {
+      if (stopped) return;
+      if (document.hidden || inFlight) { schedule(); return; }
+      inFlight = true;
+      try { await refresh(session!); } finally { inFlight = false; schedule(); }
+    }
+    const wake = () => { quietPolls.current = 0; void tick(); };
+    lastRev.current = undefined;
+    quietPolls.current = 0;
+    void tick();
+    window.addEventListener('focus', wake);
+    document.addEventListener('visibilitychange', wake);
     return () => {
-      window.clearInterval(timer);
-      window.removeEventListener('focus', tick);
-      document.removeEventListener('visibilitychange', tick);
+      stopped = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', wake);
+      document.removeEventListener('visibilitychange', wake);
     };
   }, [session, refresh]);
 
@@ -163,6 +214,8 @@ export default function App() {
     currentSession.current = null;
     setSession(null);
     setSnapshot(null);
+    latestSnapshot.current = null;
+    lastRev.current = undefined;
     setLatestEmote(null);
     setError(null);
     setConnectionError(null);
@@ -239,6 +292,9 @@ export default function App() {
     if (!session) return;
     try {
       await callGame(session, 'emote', { emoji: id });
+      // Show the sender's own emote promptly instead of waiting for a slow idle poll.
+      quietPolls.current = 0;
+      void refresh(session);
     } catch {
       // emotes are cosmetic; ignore failures
     }

@@ -4,6 +4,7 @@
  * are allowed to see; the full state never leaves the server.
  */
 import { createHash, randomInt, randomUUID } from 'crypto';
+import { snapshotRev, snapshotReply } from './rev';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import { initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
@@ -675,7 +676,7 @@ async function handleAction(
 
   switch (action) {
     case 'snapshot': {
-      return { body: await buildSnapshot(room, players, me), status: 200 };
+      return { body: snapshotReply(await buildSnapshot(room, players, me), body.rev), status: 200 };
     }
 
     case 'lobby': {
@@ -1129,7 +1130,12 @@ function randomBotLook(): Record<string, string> {
   };
 }
 
-async function buildSnapshot(
+async function buildSnapshot(room: RoomRow, players: PlayerRow[], me: PlayerRow): Promise<Record<string, unknown>> {
+  const view = await buildSnapshotView(room, players, me);
+  return { ...view, rev: snapshotRev(view) };
+}
+
+async function buildSnapshotView(
   room: RoomRow,
   players: PlayerRow[],
   me: PlayerRow,

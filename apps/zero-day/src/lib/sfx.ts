@@ -36,6 +36,11 @@ const noiseDurations: Partial<Record<Cue, number>> = { flip: 0.09, deal: 0.15, s
 let context: AudioContext | undefined;
 let output: GainNode | undefined;
 let noise: AudioBuffer | undefined;
+const IDLE_MS = 5000;
+let idleTimer: number | undefined;
+let lastCueEnd = 0;
+let unlocked = false;
+const scheduled = new Set<AudioScheduledSourceNode>();
 let muted = false;
 try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { /* storage unavailable */ }
 
@@ -47,9 +52,33 @@ export function setMuted(value: boolean) {
   try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { /* use in-memory setting */ }
 }
 
+function suspendAudio() {
+  window.clearTimeout(idleTimer);
+  idleTimer = undefined;
+  if (context && context.state !== 'closed') void context.suspend().catch(() => undefined);
+}
+
+function checkAudioVisibility() {
+  if (!document.hidden) return;
+  lastCueEnd = 0;
+  // Don't play cues that were interrupted in the background on the next resume.
+  for (const source of scheduled) {
+    try { source.stop(); } catch { /* source already ended */ }
+  }
+  suspendAudio();
+}
+
+function suspendAfterCue(remainingMs = 0) {
+  lastCueEnd = Math.max(lastCueEnd, performance.now() + remainingMs);
+  window.clearTimeout(idleTimer);
+  idleTimer = window.setTimeout(suspendAudio, IDLE_MS + lastCueEnd - performance.now());
+}
+
 // Called only from trusted input, never during render or from a snapshot/poll.
 export function unlockAudio(event: Event) {
-  if (!event.isTrusted) return;
+  // Re-try on later gestures whenever the context isn't running (iOS 'interrupted', or a
+  // script-initiated resume after idle suspend that Safari refused).
+  if (!event.isTrusted || document.hidden || (unlocked && context?.state === 'running')) return;
   try {
     if (!context) {
       const Audio = window.AudioContext ?? (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -59,7 +88,9 @@ export function unlockAudio(event: Event) {
       output.gain.value = muted ? 0 : 0.32;
       output.connect(context.destination);
     }
-    if (context.state !== 'running') void context.resume().catch(() => undefined);
+    if (context.state === 'running') unlocked = true;
+    else void context.resume().then(() => { unlocked = true; }).catch(() => undefined);
+    suspendAfterCue();
   } catch { /* audio is optional */ }
 }
 
@@ -70,10 +101,13 @@ export function useAudioUnlock() {
     window.addEventListener('pointerup', unlockAudio, true);
     window.addEventListener('keydown', unlockAudio, true);
     window.addEventListener('click', unlockAudio, true);
+    document.addEventListener('visibilitychange', checkAudioVisibility);
     return () => {
       window.removeEventListener('pointerup', unlockAudio, true);
       window.removeEventListener('keydown', unlockAudio, true);
       window.removeEventListener('click', unlockAudio, true);
+      document.removeEventListener('visibilitychange', checkAudioVisibility);
+      suspendAudio();
     };
   }, []);
 }
@@ -81,8 +115,13 @@ export function useAudioUnlock() {
 export function playSfx(cue: Cue, delay = 0) {
   const ctx = context;
   const bus = output;
-  if (!ctx || !bus || muted || ctx.state === 'closed') return;
+  if (!ctx || !bus || muted || document.hidden || ctx.state === 'closed') return;
   try {
+    // The context only exists after a trusted gesture. Leave it asleep until a cue.
+    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+    const duration = noiseDurations[cue];
+    const end = Math.max(duration ?? 0, ...tones[cue].map(([, , seconds, offset = 0]) => seconds + offset));
+    suspendAfterCue(delay + end * 1000 + 5);
     const start = ctx.currentTime + 0.005 + delay / 1000;
     function envelope(at: number, duration: number, volume: number) {
       const gain = ctx!.createGain();
@@ -102,9 +141,9 @@ export function playSfx(cue: Cue, delay = 0) {
       oscillator.connect(gain);
       oscillator.start(at);
       oscillator.stop(at + duration);
-      oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
+      scheduled.add(oscillator);
+      oscillator.onended = () => { scheduled.delete(oscillator); oscillator.disconnect(); gain.disconnect(); };
     }
-    const duration = noiseDurations[cue];
     if (duration) {
       if (!noise) {
         noise = ctx.createBuffer(1, Math.ceil(ctx.sampleRate * 0.25), ctx.sampleRate);
@@ -120,7 +159,8 @@ export function playSfx(cue: Cue, delay = 0) {
       source.connect(filter).connect(gain);
       source.start(start);
       source.stop(start + duration);
-      source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
+      scheduled.add(source);
+      source.onended = () => { scheduled.delete(source); source.disconnect(); filter.disconnect(); gain.disconnect(); };
     }
   } catch { /* audio failures must never affect play */ }
 }

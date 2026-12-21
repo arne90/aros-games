@@ -12,6 +12,7 @@ const catalog = require(path.join(lib, 'catalog.js'));
 const rules = require(path.join(lib, 'rules.js'));
 const bots = require(path.join(lib, 'bots.js'));
 const engine = require(path.join(lib, 'engine.js'));
+const { snapshotRev, snapshotReply, stableStringify } = require(path.join(lib, 'rev.js'));
 const { STORIES, pickStory } = require(path.join(lib, 'stories.js'));
 const { claimableLegacyWallets, grantWelcomeCache, mergeWallets, canRedeemInvite, firstGameReferrer, transferGift, recentPlayers } = require(path.join(lib, 'social.js'));
 
@@ -379,6 +380,23 @@ check('AFK humans and regular bots can drive a game through game_over', () => {
   }
   assert.ok(acted.has('human1') && acted.has('human2'));
   assert.ok(state.winReason);
+});
+
+check('snapshot rev is a stable 12-hex tag and only an exact match is unchanged', () => {
+  const view = { status: 'playing', game: { botTurn: false, canDriveBots: false, waitingIds: ['a'] }, you: { id: 'a' } };
+  const reordered = { you: { id: 'a' }, game: { waitingIds: ['a'], canDriveBots: false, botTurn: false }, status: 'playing' };
+  const rev = snapshotRev(view);
+  assert.match(rev, /^[0-9a-f]{12}$/);
+  assert.equal(snapshotRev(reordered), rev);
+  assert.equal(stableStringify({ b: 1, a: undefined, c: [{ z: 1, y: 2 }] }), '{"b":1,"c":[{"y":2,"z":1}]}');
+  const full = { ...view, rev };
+  assert.deepEqual(snapshotReply(full, rev), { unchanged: true, rev });
+  assert.equal(snapshotReply(full, undefined), full);
+  assert.equal(snapshotReply(full, 'stale0000000'), full);
+  assert.equal(snapshotReply(full, rev.toUpperCase()), full);
+  const flipped = { ...view, game: { ...view.game, botTurn: true } };
+  assert.notEqual(snapshotRev(flipped), rev);
+  assert.equal(snapshotReply({ ...flipped, rev: snapshotRev(flipped) }, rev).unchanged, undefined);
 });
 
 console.log(`\n${passed} checks passed`);
