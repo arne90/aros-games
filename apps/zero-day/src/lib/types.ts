@@ -4,16 +4,22 @@ export type { Equip };
 
 export type Side = 'white' | 'black';
 export type RoleKind = 'white' | 'black' | 'root';
+export type Pace = 'table' | 'quick';
+export type DebateSeconds = 0 | 30 | 60 | 90;
 export type Phase =
   | 'nominate'
+  | 'debate'
   | 'vote'
+  | 'vote_reveal'
   | 'legislate_president'
   | 'legislate_chancellor'
   | 'veto_proposed'
+  | 'claims'
   | 'exec_investigate'
   | 'exec_peek'
   | 'exec_pick'
   | 'exec_execute'
+  | 'last_words'
   | 'game_over';
 
 export interface PublicPlayer {
@@ -46,6 +52,8 @@ export interface NudgeEvent {
 }
 
 export interface RoomSettings {
+  pace: Pace;
+  debateSeconds: DebateSeconds;
   storyteller: boolean;
   /** Effective Black Hat adjustment for the current room size. */
   blackBonus: number;
@@ -63,12 +71,25 @@ export interface RoomSettings {
 
 export type SettingsChange =
   | { storyteller: boolean }
+  | { pace: Pace }
+  | { debateSeconds: DebateSeconds }
   | { blackBonus: number }
   | { exploitBonus: number }
   | { balanceDecision: 'accept' | 'dismiss'; suggestionId: string };
 
 export interface GameView {
   phase: Phase;
+  pace: Pace;
+  /** Phase timestamps are Unix milliseconds. */
+  serverNow: number;
+  /** Present during a timed debate only. */
+  phaseEndsAt?: number;
+  /** When the current phase began. */
+  phaseStartedAt?: number;
+  /** Reveal deadline for the pending or most recently resolved ballot. */
+  voteRevealAt?: number;
+  /** The Lead's chosen target during last_words, before any lockout. */
+  pendingTargetId?: string;
   patchCount: number;
   exploitCount: number;
   presidentId: string | null;
@@ -84,6 +105,8 @@ export interface GameView {
   lastVotes?: Record<string, boolean> | null;
   votedCount: number | null;
   botTurn?: boolean;
+  /** When the Lead bot (or AFK substitute) can move in a table-talk beat. */
+  botReadyAt?: number;
   canDriveBots?: boolean;
   markAfkIds?: string[];
   practice?: boolean;
@@ -129,6 +152,8 @@ export interface Snapshot {
   };
   game?: GameView;
   settings?: RoomSettings;
+  /** Minimum client version required for the room pace. */
+  minClient?: number;
   /** Nudges aimed at this player in the current phase (last ~12s). */
   nudges?: NudgeEvent[];
   /** Opaque revision of this snapshot; older servers omit it. */

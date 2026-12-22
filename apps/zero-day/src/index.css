@@ -191,6 +191,13 @@
   border-bottom: 1px solid rgb(255 255 255 / .1);
 }
 html:has(.zd-table-shell) { scroll-padding-top: 4rem; }
+.zd-table-shell > .zd-round-tracker {
+  position: sticky;
+  top: var(--zd-header-height);
+  z-index: 19;
+  margin-top: .5rem;
+}
+html:has(.zd-table-shell > .zd-round-tracker) { scroll-padding-top: 6rem; }
 .zd-table-shell :is(button, summary, [tabindex]):focus-visible {
   outline: 2px solid #67e8f9;
   outline-offset: 2px;
@@ -213,7 +220,7 @@ html:has(.zd-table-shell) { scroll-padding-top: 4rem; }
   bottom: var(--zd-dock-inset);
   z-index: 25;
   padding: .5rem .625rem max(.625rem, env(safe-area-inset-bottom));
-  max-height: 48dvh;
+  max-height: var(--zd-dock-h, 48dvh);
   overflow: auto;
   border: 1px solid rgb(255 255 255 / .15);
   border-radius: .875rem;
@@ -241,8 +248,14 @@ html:has(.zd-table-shell) { scroll-padding-top: 4rem; }
   box-shadow: none;
 }
 @media (max-width: 759px) and (min-height: 521px) {
+  .zd-table-shell:has(.zd-table-grid:not([data-phase="game_over"]) .zd-table-action) {
+    /* Reserve the same bounded height the sticky dock is allowed to occupy. */
+    --zd-dock-h: min(14rem, 32dvh);
+    padding-bottom: calc(var(--zd-dock-h) + var(--zd-dock-inset) + 1rem);
+  }
+  .zd-table-grid:not([data-phase="game_over"]) .zd-table-action { padding-block-start: .375rem; }
   .zd-table-grid:not([data-phase="game_over"]) :is(.zd-table-seats button, .zd-table-log [tabindex]) {
-    scroll-margin-bottom: min(17rem, 42dvh);
+    scroll-margin-bottom: calc(var(--zd-dock-h) + var(--zd-dock-inset) + .5rem);
   }
 }
 @media (max-height: 520px) {
@@ -285,3 +298,42 @@ body:has(.zd-table-shell) > .firebase-emulator-warning {
   line-height: 18px;
 }
 body:has(> .firebase-emulator-warning) .zd-table-shell { --zd-dock-inset: 24px; }
+
+/* Target badges can wrap below a role plaque on a narrow seat. */
+.zd-seat.zd-seat-has-target-badge { grid-template-rows: minmax(2.375rem, 1fr) minmax(1.375rem, auto); }
+
+/* Glossary controls inherit the text style of the term they explain. */
+.zd-term {
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-transform: inherit;
+  letter-spacing: inherit;
+  text-align: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: .2em;
+  cursor: help;
+}
+.zd-term:focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px; border-radius: 2px; }
+.zd-term-popover {
+  position: fixed;
+  z-index: 100;
+  display: grid;
+  gap: .25rem;
+  width: min(256px, calc(100vw - 16px));
+  max-height: calc(50dvh - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #64748b;
+  border-radius: .75rem;
+  padding: .625rem .75rem;
+  background: #0f172a;
+  color: #e2e8f0;
+  font: 400 .875rem/1.35 ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: normal;
+  text-align: left;
+  text-transform: none;
+  box-shadow: 0 6px 20px rgb(0 0 0 / .35);
+}
+.zd-term-popover strong { color: #a7f3d0; }

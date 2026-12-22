@@ -11,6 +11,7 @@ import {
   blacklist,
   vetoUnlocked,
   knownAllies,
+  phaseStartedAt,
   ROOT_ELECTION_EXPLOITS,
 } from './rules';
 import { type MoveInput, type ActResult, type NameLookup, dispatch } from './engine';
@@ -21,18 +22,33 @@ export function isBotDriven(seat: { is_bot: boolean; afk?: boolean }): boolean {
 
 export const AFK_GRACE_MS = 5_000;
 
+export function botSeatReadyAt(seat: { is_bot: boolean; afk?: boolean; afk_marked_at: number }): number | undefined {
+  return seat.is_bot ? 0 : seat.afk === true ? seat.afk_marked_at + AFK_GRACE_MS : undefined;
+}
+
 export function botReady(seat: { is_bot: boolean; afk?: boolean; afk_marked_at: number }, now: number): boolean {
-  return seat.is_bot || (seat.afk === true && now - seat.afk_marked_at >= AFK_GRACE_MS);
+  const readyAt = botSeatReadyAt(seat);
+  return readyAt !== undefined && now >= readyAt;
+}
+
+const TABLE_BOT_DELAY_MS = 4_000;
+
+export function tableBotReadyAt(state: State): number | undefined {
+  const tableBeat = state.phase === 'debate' || state.phase === 'claims' || state.phase === 'last_words';
+  return tableBeat ? phaseStartedAt(state) + TABLE_BOT_DELAY_MS : undefined;
 }
 
 export function actorsNeeded(state: State): string[] {
   switch (state.phase) {
+    case 'vote_reveal':
     case 'game_over':
       return [];
     case 'vote':
       return alivePlayers(state).filter((id) => !(state.votes && id in state.votes));
     case 'legislate_chancellor':
       return state.chancellorId ? [state.chancellorId] : [];
+    // Includes debate, claims and last_words: even during table talk, the Lead
+    // is the only seat that can move on and is eligible for AFK takeover.
     default:
       return state.presidentId ? [state.presidentId] : [];
   }
@@ -151,6 +167,12 @@ function decide(state: State, me: string): MoveInput | null {
       const eligible = pool.filter((id) => !blocked.includes(id));
       return targetMove('nominate', eligible, nominateFor(state, m, eligible));
     }
+    case 'debate':
+      return { move: 'call_vote' };
+    case 'claims':
+      return { move: 'continue' };
+    case 'last_words':
+      return { move: 'confirm_execute' };
     case 'vote':
       return { move: 'vote', approve: voteFor(state, m) };
     case 'legislate_president':
@@ -200,7 +222,9 @@ export function runBotStep(
   isBot: (id: string) => boolean,
   nameOf: NameLookup,
   isAfkHuman: (id: string) => boolean = () => false,
+  now = Date.now(),
 ): ActResult & { acted: number } {
+  if (now < (tableBotReadyAt(state) ?? 0)) return { acted: 0 };
   const due = actorsNeeded(state).filter(isBot);
   const actors = state.phase === 'vote' ? due : due.slice(0, 1);
   let acted = 0;
@@ -208,7 +232,7 @@ export function runBotStep(
     if (state.phase === 'game_over') break;
     const move = decide(state, id);
     if (!move) return { error: 'No eligible target for this bot move.', acted };
-    const res = dispatch(state, id, move, nameOf);
+    const res = dispatch(state, id, move, nameOf, now);
     if (res.error) return { ...res, acted };
     if (isAfkHuman(id) && !state.everAfk?.includes(id)) state.everAfk = [...(state.everAfk ?? []), id];
     remember(state, id);

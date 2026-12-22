@@ -11,8 +11,8 @@ import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { onRequest } from 'firebase-functions/v2/https';
 import { setGlobalOptions } from 'firebase-functions/v2';
 import {
-  type State, type Side, type BlackBonus, type ExploitBonus, type NudgeEvent,
-  isBlackBonus, isExploitBonus, teamBalance, deckBalance, suggestBalance, nudgeReady, NUDGE_VISIBLE_MS,
+  type State, type Side, type BlackBonus, type ExploitBonus, type NudgeEvent, type Pace, type DebateSeconds,
+  TABLE_TALK_CLIENT_VERSION, newRoomPace, isBlackBonus, isExploitBonus, isPace, isDebateSeconds, phaseStartedAt, teamBalance, deckBalance, suggestBalance, nudgeReady, NUDGE_VISIBLE_MS,
   MIN_PLAYERS,
   MAX_PLAYERS,
   startGame,
@@ -22,9 +22,9 @@ import {
   knownAllies,
   shuffle,
 } from './rules';
-import { type ActResult, dispatch } from './engine';
+import { type ActResult, advanceTimedPhase, projectTimedPhase, timedPhaseAt, voteView, dispatch } from './engine';
 import { pickStory } from './stories';
-import { actorsNeeded, botReady, isBotDriven, runBotStep } from './bots';
+import { actorsNeeded, tableBotReadyAt, botSeatReadyAt, botReady, isBotDriven, runBotStep } from './bots';
 import { canRedeemInvite, claimableLegacyWallets, firstGameReferrer, grantWelcomeCache, mergeWallets, positiveAmount, recentPlayers, transferGift, validUid,
   type Friend, type WalletHistory } from './social';
 import type { Transaction } from 'firebase-admin/firestore';
@@ -89,6 +89,8 @@ interface PlayerRow {
 }
 
 interface RoomSettings {
+  pace: Pace;
+  debateSeconds: DebateSeconds;
   storyteller: boolean;
   requestedBlackBonus: BlackBonus;
   exploitBonus: ExploitBonus;
@@ -141,6 +143,12 @@ const SOCIAL_ACTIONS = new Set(['profile', 'grant', 'redeem_invite', 'gift', 'ac
 
 class RequestError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
+}
+
+const RELOAD_FOR_TABLE = 'Please reload the page to join this room (new version).';
+
+function requireTableClient(pace: unknown, clientVersion: unknown) {
+  if (pace === 'table' && newRoomPace(clientVersion) !== 'table') throw new RequestError(RELOAD_FOR_TABLE, 409);
 }
 
 const legacyId = (id: unknown): id is string => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id);
@@ -304,6 +312,8 @@ function readRoomSettings(data: FirebaseFirestore.DocumentData): RoomSettings {
     ? data.history.filter((entry) => entry?.winner === 'white' || entry?.winner === 'black').slice(-ROOM_HISTORY_LIMIT)
     : [];
   return {
+    pace: isPace(data.pace) ? data.pace : 'quick',
+    debateSeconds: isDebateSeconds(data.debateSeconds) ? data.debateSeconds : 0,
     storyteller: data.storyteller !== false,
     requestedBlackBonus: isBlackBonus(data.requestedBlackBonus) ? data.requestedBlackBonus : isBlackBonus(data.blackBonus) ? data.blackBonus : 0,
     exploitBonus: isExploitBonus(data.exploitBonus) ? data.exploitBonus : 0,
@@ -412,7 +422,7 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
         const playerRef = db.collection('zd_players').doc();
         await db.runTransaction(async (tx) => {
           if (wallet) directWallet(wallet.id, (await tx.get(walletRef(wallet.id))).data());
-          tx.set(roomRef, { ...readRoomSettings({}), code, theme, status: 'lobby', created_at: FieldValue.serverTimestamp() });
+          tx.set(roomRef, { ...readRoomSettings({ pace: newRoomPace(body.clientVersion) }), code, theme, status: 'lobby', created_at: FieldValue.serverTimestamp() });
           tx.set(playerRef, seatData(roomRef.id, token, name, 0, true, wallet));
         });
         await emit(roomRef.id, 'lobby');
@@ -424,13 +434,16 @@ export const game = onRequest({ region: 'europe-west1', cors: false, invoker: 'p
         const code = cleanStr(body.code, 5).toUpperCase();
         const room = await findRoomByCode(code);
         if (!room) throw new RequestError('Room not found — check the code.', 404);
+        requireTableClient(room.pace, body.clientVersion);
         const wallet = await resolveWallet(identity, body, true);
         const name = cleanStr(body.name, 20) || wallet?.displayName || 'Player';
         const token = randomUUID();
         const playerRef = db.collection('zd_players').doc();
         const roomRef = db.collection('zd_rooms').doc(room.id);
         await db.runTransaction(async (tx) => {
-          if ((await tx.get(roomRef)).data()?.status !== 'lobby') throw new RequestError('That game has already started.', 400);
+          const data = (await tx.get(roomRef)).data();
+          if (data?.status !== 'lobby') throw new RequestError('That game has already started.', 400);
+          requireTableClient(data.pace, body.clientVersion);
           const players = readPlayers(await tx.get(roster(room.id)), room.id);
           if (players.length >= MAX_PLAYERS) throw new RequestError('This room is full.', 400);
           if (wallet) {
@@ -717,7 +730,7 @@ async function handleAction(
         if (!current.some((p) => p.id === me.id && p.is_host)) throw new RequestError('Only the host can change room settings.', 403);
         const settings = readRoomSettings(data);
         const balance = lobbyBalance(settings, current.length);
-        const options = ['storyteller', 'blackBonus', 'exploitBonus', 'balanceDecision'].filter((key) => key in body);
+        const options = ['storyteller', 'blackBonus', 'exploitBonus', 'balanceDecision', 'pace', 'debateSeconds'].filter((key) => key in body);
         if (options.length !== 1) throw new RequestError('Choose one room setting to change.', 400);
         if (options[0] === 'storyteller' && typeof body.storyteller === 'boolean') {
           tx.update(roomRef, { storyteller: body.storyteller });
@@ -728,7 +741,11 @@ async function handleAction(
           tx.update(roomRef, { requestedBlackBonus: body.blackBonus, balanceHandled: settings.winCount });
         } else if (options[0] === 'exploitBonus' && isExploitBonus(body.exploitBonus)) {
           tx.update(roomRef, { exploitBonus: body.exploitBonus, balanceHandled: settings.winCount });
-        } else if (body.balanceDecision === 'accept' || body.balanceDecision === 'dismiss') {
+        } else if (options[0] === 'pace' && isPace(body.pace)) {
+          tx.update(roomRef, { pace: body.pace });
+        } else if (options[0] === 'debateSeconds' && isDebateSeconds(body.debateSeconds)) {
+          tx.update(roomRef, { debateSeconds: body.debateSeconds });
+        } else if (options[0] === 'balanceDecision' && (body.balanceDecision === 'accept' || body.balanceDecision === 'dismiss')) {
           const suggestion = suggestBalance(settings.history, settings.winCount, settings.balanceHandled, balance, settings.exploitBonus);
           if (!suggestion || body.suggestionId !== suggestion.id) throw new RequestError('That balance suggestion is no longer available.', 409);
           const change = suggestion.change.blackBonus !== undefined
@@ -778,18 +795,16 @@ async function handleAction(
       if (room.status !== 'playing' || !canManageBots(players, me)) {
         return { body: await buildSnapshot(room, players, me), status: 200 };
       }
-      const saved = await mutateGame(roomId, me.id, (state, currentPlayers, actor) => {
-        if (!state.order.includes(actor.id) || !canManageBots(currentPlayers, actor)) return { error: NOOP };
-        const now = Date.now();
+      const saved = await mutateGame(roomId, me.id, (state, currentPlayers, actor, now) => {
+        if (!state.order.includes(actor.id) || !canManageBots(currentPlayers, actor, now)) return { error: NOOP };
         const botIds = new Set(currentPlayers.filter((p) => botReady(p, now)).map((p) => p.id));
         const afkIds = new Set(currentPlayers.filter((p) => !p.is_bot && p.afk).map((p) => p.id));
-        const r = runBotStep(state, (id) => botIds.has(id), nameOf, (id) => afkIds.has(id));
+        const r = runBotStep(state, (id) => botIds.has(id), nameOf, (id) => afkIds.has(id), now);
         if (r.error) return r;
         return r.acted ? {} : { error: NOOP };
       });
-      if (saved.error === NOOP) return { body: await buildSnapshot(room, players, me), status: 200 };
-      if (saved.error) return { body: { error: saved.error }, status: saved.status ?? 400 };
-      return { body: await afterMove(room, me, saved.state!), status: 200 };
+      if (saved.error && saved.error !== NOOP && !saved.state) return { body: { error: saved.error }, status: saved.status ?? 400 };
+      return { body: saved.state ? await refreshedSnapshot(room, me) : await buildSnapshot(room, players, me), status: 200 };
     }
 
     case 'back': {
@@ -808,7 +823,7 @@ async function handleAction(
           return { markAfkId: targetId };
         });
         if (saved.error) return { body: { error: saved.error }, status: saved.status ?? 400 };
-        return { body: await afterMove(room, me, saved.state!), status: 200 };
+        return { body: await refreshedSnapshot(room, me), status: 200 };
       }
       if (!me.is_host) return { body: { error: 'Only the host can do this.' }, status: 403 };
       if (room.status !== 'lobby') return { body: { error: 'The game is already over.' }, status: 400 };
@@ -832,12 +847,14 @@ async function handleAction(
       const started = await db.runTransaction(async (tx) => {
         const data = (await tx.get(roomRef)).data();
         if (data?.status !== 'lobby') return false;
+        const settings = readRoomSettings(data);
+        requireTableClient(settings.pace, body.clientVersion);
         const current = readPlayers(await tx.get(roster(roomId)), roomId);
         if (!current.some((p) => p.id === me.id && p.is_host)) throw new RequestError('Only the host can start the game.', 403);
         if (current.length < MIN_PLAYERS || current.length > MAX_PLAYERS) throw new RequestError(`You need ${MIN_PLAYERS}–${MAX_PLAYERS} players to start.`, 400);
-        const settings = readRoomSettings(data);
         const story = settings.storyteller ? pickStory(settings.recentStoryIds) : null;
-        const state = startGame(current.map((p) => p.id), settings.requestedBlackBonus, story?.text ?? null, settings.exploitBonus);
+        const state = startGame(current.map((p) => p.id), settings.requestedBlackBonus, story?.text ?? null, settings.exploitBonus,
+          { pace: settings.pace, debateSeconds: settings.debateSeconds });
         tx.set(gameRef, { roomId, state, updated_at: FieldValue.serverTimestamp() });
         tx.update(roomRef, {
           status: 'playing', latestEmote: null,
@@ -889,12 +906,16 @@ async function handleAction(
       const targetId = typeof body.playerId === 'string' ? body.playerId : '';
       const roomRef = db.collection('zd_rooms').doc(roomId);
       const gameRef = db.collection('zd_games').doc(roomId);
-      await db.runTransaction(async (tx) => {
+      const mustCommit = await db.runTransaction(async (tx) => {
         const [roomSnap, gameSnap, current] = await Promise.all([tx.get(roomRef), tx.get(gameRef), tx.get(roster(roomId))]);
-        const state = gameSnap.get('state') as State | undefined;
-        if (roomSnap.get('status') !== 'playing' || !state || state.phase === 'game_over') {
+        const stored = gameSnap.get('state') as State | undefined;
+        const at = Date.now();
+        const state = stored && projectTimedPhase(stored, at);
+        if (roomSnap.get('status') !== 'playing' || !stored || !state || stored.phase === 'game_over') {
           throw new RequestError('There is no active phase to nudge in.', 400);
         }
+        // Release this transaction before using the shared deadline commit.
+        if (state.phase === 'game_over') return true;
         const seats = readPlayers(current, roomId);
         const actor = seats.find((p) => p.id === me.id);
         if (!actor || actor.is_bot || !alivePlayers(state).includes(actor.id)) throw new RequestError('Locked-out players cannot send nudges.', 403);
@@ -902,14 +923,23 @@ async function handleAction(
         if (!target || target.id === actor.id || isBotDriven(target) || !actorsNeeded(state).includes(target.id)) {
           throw new RequestError('That player is not waiting to act.', 400);
         }
-        const at = Date.now();
         if (!canNudgeTarget(state, actor.id, target, at)) throw new RequestError('It is too soon to nudge that player.', 429);
         const event: NudgeEvent = {
           id: randomUUID(), from: actor.name, targetId, at, phaseStartedAt: phaseStartedAt(state),
           prompt: state.phase === 'vote' ? 'vote' : 'choice',
         };
         tx.update(gameRef, { [`state.nudges.${nudgeKey(actor.id, targetId)}`]: event });
+        return false;
       });
+      if (mustCommit) {
+        const saved = await commitDeadline(roomId, me.id);
+        if (saved.status === 500) throw new RequestError(saved.error ?? 'Could not advance the game.', 500);
+        // If another transaction won or contention prevented a commit, give the
+        // stored reveal's error rather than announcing a projected game over.
+        const committed = saved.state ?? ((await gameRef.get()).get('state') as State | undefined);
+        throw new RequestError(committed?.phase === 'game_over'
+          ? 'There is no active phase to nudge in.' : 'That player is not waiting to act.', 400);
+      }
       return { body: { ok: true }, status: 200 };
     }
 
@@ -922,9 +952,11 @@ async function handleAction(
         approve: Boolean(body.approve),
         accept: Boolean(body.accept),
       };
-      const saved = await mutateGame(roomId, me.id, (state) => dispatch(state, me.id, move, nameOf), true);
+      const saved = await mutateGame(roomId, me.id, (state, currentPlayers, actor, now) =>
+        dispatch(state, actor.id, move, (id) => currentPlayers.find((p) => p.id === id)?.name ?? id, now),
+      { move: move.move, clientVersion: body.clientVersion });
       if (saved.error) return { body: { error: saved.error }, status: saved.status ?? 400 };
-      return { body: await afterMove(room, me, saved.state!), status: 200 };
+      return { body: await refreshedSnapshot(room, me), status: 200 };
     }
 
     default:
@@ -953,7 +985,6 @@ function canManageBots(players: PlayerRow[], actor: PlayerRow, now = Date.now())
   return !host || now - host.last_seen > HOST_DISCONNECTED_MS;
 }
 
-const phaseStartedAt = (state: State) => state.phaseStartedAt ?? state.startedAt;
 const nudgeKey = (fromId: string, targetId: string) => `${fromId}_${targetId}`;
 
 function canNudgeTarget(state: State, fromId: string, target: PlayerRow, now: number) {
@@ -969,51 +1000,98 @@ function canMarkAfk(state: State, p: PlayerRow, needed = actorsNeeded(state), no
 
 const phaseKey = (state: State) => `${state.phase}|${state.presidentId}|${state.chancellorId}|${state.failCount}|${state.patchCount}|${state.exploitCount}`;
 type GameMutation = ActResult & { markAfkId?: string; status?: number };
+type MutationOptions = { move?: string; clientVersion?: unknown; attempts?: number };
+
+function isAborted(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('code' in error)) return false;
+  return error.code === 10 || error.code === 'aborted';
+}
+
+async function runGameTransaction<T>(fn: (tx: Transaction) => Promise<T>, attempts: number): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await db.runTransaction(fn, { maxAttempts: 1 });
+    } catch (error) {
+      if (!isAborted(error) || attempt + 1 >= attempts) throw error;
+      const scale = 1.5 ** attempt;
+      const delay = randomInt(Math.ceil(15 * scale), Math.min(250, Math.ceil(60 * scale)) + 1);
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
 
 async function mutateGame(
   roomId: string,
   actorId: string,
-  fn: (state: State, players: PlayerRow[], actor: PlayerRow) => GameMutation,
-  humanMove = false,
+  fn: (state: State, players: PlayerRow[], actor: PlayerRow, now: number) => GameMutation,
+  options: MutationOptions = {},
+): Promise<{ error?: string; status?: number; state?: State }> {
+  const saved = await saveGameMutation(roomId, actorId, fn, options);
+  if (saved.state) {
+    const { phase, winner } = saved.state;
+    await emit(roomId, phase === 'game_over' ? 'game_over' : 'tick', winner ? { winner } : {});
+  }
+  return saved;
+}
+
+async function saveGameMutation(
+  roomId: string,
+  actorId: string,
+  fn: (state: State, players: PlayerRow[], actor: PlayerRow, now: number) => GameMutation,
+  { move, clientVersion, attempts = 6 }: MutationOptions,
 ): Promise<{ error?: string; status?: number; state?: State }> {
   try {
-    return await db.runTransaction(async (tx) => {
+    // Every attempt re-reads game, room, roster and (if needed) wallets. All
+    // writes are transactional; notifications and deadline coalescing are outside.
+    return await runGameTransaction(async (tx) => {
       const ref = db.collection('zd_games').doc(roomId);
       const roomRef = db.collection('zd_rooms').doc(roomId);
       const [snap, room, rosterSnap] = await Promise.all([tx.get(ref), tx.get(roomRef), tx.get(roster(roomId))]);
       if (!snap.exists || room.data()?.status !== 'playing') return { error: 'No game in progress.' };
-      const state = snap.get('state') as State;
+      let state = snap.get('state') as State;
+      if (move !== undefined) requireTableClient(state.pace, clientVersion);
       if (state.phase === 'game_over') return { error: 'The game is already over.' };
       const players = readPlayers(rosterSnap, roomId);
       const actor = players.find((p) => p.id === actorId);
       if (!actor) return { error: 'You are not in this room.', status: 403 };
+      const now = Date.now();
+      const phaseBeforeAdvance = state.phase;
+      const advanced = advanceTimedPhase(state, (id) => players.find((p) => p.id === id)?.name ?? id, now);
       const previousPhase = phaseKey(state);
-      const result = fn(state, players, actor);
-      if (result.error) return { error: result.error, status: result.status };
-      if (phaseKey(state) !== previousPhase) state.phaseStartedAt = Date.now();
+      const callVoteRacedTimer = advanced && phaseBeforeAdvance === 'debate' && state.phase === 'vote'
+        && move === 'call_vote' && actor.id === state.presidentId;
+      // A stale/invalid action must not roll back a timed transition. Stage the
+      // subsequent move separately in that case, committing it only on success.
+      const next = advanced ? structuredClone(state) : state;
+      const result = callVoteRacedTimer ? {} : (next.phase as State['phase']) === 'game_over'
+        ? { error: 'The game is already over.' } : fn(next, players, actor, now);
+      if (result.error && !advanced) return { error: result.error, status: result.status };
+      if (!result.error) {
+        state = next;
+        if (phaseKey(state) !== previousPhase) state.phaseStartedAt = now;
+      }
       const rewards = (state.phase as State['phase']) === 'game_over' ? await payOut(tx, players, state) : undefined;
-      if (humanMove) tx.update(db.collection('zd_players').doc(actorId), resumedSeat());
-      if (result.markAfkId) tx.update(db.collection('zd_players').doc(result.markAfkId), { afk: true, afk_marked_at: FieldValue.serverTimestamp() });
+      if (move !== undefined && !callVoteRacedTimer && !result.error) tx.update(db.collection('zd_players').doc(actorId), resumedSeat());
+      if (result.markAfkId && !result.error) tx.update(db.collection('zd_players').doc(result.markAfkId), { afk: true, afk_marked_at: FieldValue.serverTimestamp() });
       if (rewards && state.winner) {
         const { history, winCount } = readRoomSettings(room.data()!);
         tx.update(roomRef, { status: 'finished', history: [...history, { winner: state.winner }].slice(-ROOM_HISTORY_LIMIT), winCount: winCount + 1 });
       }
       tx.update(ref, { state, ...(rewards ? { rewards } : {}), updated_at: FieldValue.serverTimestamp() });
-      return { state };
-    });
+      return { state, error: result.error, status: result.status };
+    }, attempts);
   } catch (e) {
-    if (e instanceof Error && /aborted|contention|failed-precondition/i.test(e.message)) {
+    if (e instanceof RequestError) throw e;
+    if (isAborted(e)) {
       return { error: 'The table was busy — try that again.', status: 409 };
     }
     return { error: e instanceof Error ? e.message : 'Could not save the move.', status: 500 };
   }
 }
 
-async function afterMove(room: RoomRow, me: PlayerRow, state: State): Promise<Record<string, unknown>> {
-  const finished = state.phase === 'game_over';
-  await emit(room.id, finished ? 'game_over' : 'tick', finished && state.winner ? { winner: state.winner } : {});
+async function refreshedSnapshot(room: RoomRow, me: PlayerRow, advance = true): Promise<Record<string, unknown>> {
   const [currentRoom, players] = await Promise.all([findRoomByCode(room.code), listPlayers(room.id)]);
-  return buildSnapshot(currentRoom ?? { ...room, status: 'lobby' }, players, players.find((p) => p.id === me.id) ?? me);
+  return buildSnapshot(currentRoom ?? { ...room, status: 'lobby' }, players, players.find((p) => p.id === me.id) ?? me, advance);
 }
 
 interface GameReward {
@@ -1130,17 +1208,52 @@ function randomBotLook(): Record<string, string> {
   };
 }
 
-async function buildSnapshot(room: RoomRow, players: PlayerRow[], me: PlayerRow): Promise<Record<string, unknown>> {
-  const view = await buildSnapshotView(room, players, me);
+// Concurrent polls in the same function instance can share a terminal commit.
+// Across instances, the transactional room/game phase guard ensures exactly-once payouts.
+const deadlineCommits = new Map<string, ReturnType<typeof mutateGame>>();
+function commitDeadline(roomId: string, playerId: string) {
+  const pending = deadlineCommits.get(roomId);
+  if (pending) return pending;
+  const commit = mutateGame(roomId, playerId, () => ({ error: NOOP }), { attempts: 1 })
+    .finally(() => deadlineCommits.delete(roomId));
+  deadlineCommits.set(roomId, commit);
+  return commit;
+}
+
+async function buildSnapshot(room: RoomRow, players: PlayerRow[], me: PlayerRow, advance = true): Promise<Record<string, unknown>> {
+  const gameSnap = room.status === 'lobby' ? undefined : await db.collection('zd_games').doc(room.id).get();
+  const gameData = gameSnap?.data();
+  const stored = gameData?.state as State | undefined;
+  const now = Date.now();
+  const state = stored && projectTimedPhase(stored, now);
+  const deadline = stored && timedPhaseAt(stored);
+  if (advance && room.status === 'playing' && deadline !== undefined && now >= deadline
+      && (stored === state || state?.phase === 'game_over')) {
+    // Pay out before exposing a terminal outcome (the players can close their
+    // phones immediately). Legacy unprepared ballots also need a write to draw once.
+    const saved = await commitDeadline(room.id, me.id);
+    if (saved.status === 500) throw new RequestError(saved.error ?? 'Could not advance the game.', 500);
+    // On contention, an uncommitted terminal reveal remains sealed. The
+    // client sees the stored phase and polls again without SDK backoff.
+    return refreshedSnapshot(room, me, false);
+  }
+  // If a terminal commit was contended, wait for a committed room/game pair
+  // rather than exposing a result without rewards. Likewise keep a consistent
+  // status if a finish committed between the separate room and game reads.
+  const visible = room.status === 'playing' && state?.phase === 'game_over' && stored !== state ? stored : state;
+  const status = visible?.phase === 'game_over' ? 'finished' : room.status;
+  const view = buildSnapshotView({ ...room, status }, players, me, now, visible, gameData?.rewards);
   return { ...view, rev: snapshotRev(view) };
 }
 
-async function buildSnapshotView(
+function buildSnapshotView(
   room: RoomRow,
   players: PlayerRow[],
   me: PlayerRow,
-): Promise<Record<string, unknown>> {
-  const roomId = room.id;
+  now: number,
+  state?: State,
+  rewards: Record<string, GameReward | string[]> = {},
+): Record<string, unknown> {
   const status = room.status;
 
   const publicPlayers = players.map((p) => ({
@@ -1158,6 +1271,7 @@ async function buildSnapshotView(
     status,
     code: room.code,
     theme: room.theme,
+    ...((status === 'lobby' ? room.pace : state?.pace) === 'table' ? { minClient: TABLE_TALK_CLIENT_VERSION } : {}),
     players: publicPlayers,
     you: {
       id: me.id,
@@ -1176,16 +1290,13 @@ async function buildSnapshotView(
   if (status === 'lobby') {
     const balance = lobbyBalance(room, players.length);
     base.settings = {
-      storyteller: room.storyteller, ...balance, ...deckBalance(room.exploitBonus),
+      pace: room.pace, debateSeconds: room.debateSeconds, storyteller: room.storyteller, ...balance, ...deckBalance(room.exploitBonus),
       balanceSuggestion: me.is_host ? suggestBalance(room.history, room.winCount, room.balanceHandled, balance, room.exploitBonus) : null,
     };
     return base;
   }
 
-  const gameSnap = await db.collection('zd_games').doc(roomId).get();
-  if (!gameSnap.exists) return base;
-
-  const state = gameSnap.data()!.state as State;
+  if (!state) return base;
   const alive = new Set(alivePlayers(state));
   const role = state.roles[me.id];
 
@@ -1200,7 +1311,6 @@ async function buildSnapshotView(
     afk: me.afk,
   };
   if (state.phase === 'game_over') {
-    const rewards = (gameSnap.data()!.rewards ?? {}) as Record<string, GameReward | string[]>;
     const reward = rewards[me.id];
     you.newUnlocks = Array.isArray(reward) ? reward : reward?.newUnlocks ?? [];
     you.newCaches = Array.isArray(reward) ? 0 : reward?.newCaches ?? 0;
@@ -1229,7 +1339,10 @@ async function buildSnapshotView(
   }
 
   const needed = actorsNeeded(state);
-  const now = Date.now();
+  const tableBotAt = tableBotReadyAt(state);
+  const lead = tableBotAt === undefined ? undefined : players.find((p) => p.id === state.presidentId);
+  const seatBotAt = lead && botSeatReadyAt(lead);
+  const botReadyAt = tableBotAt !== undefined && seatBotAt !== undefined ? Math.max(tableBotAt, seatBotAt) : undefined;
   const canDriveBots = status === 'playing' && state.order.includes(me.id) && canManageBots(players, me, now);
   if (alive.has(me.id) && needed.includes(me.id)) {
     base.nudges = Object.values(state.nudges ?? {})
@@ -1244,6 +1357,11 @@ async function buildSnapshotView(
     nudgeTargetIds: status === 'playing' && alive.has(me.id)
       ? players.filter((p) => p.id !== me.id && needed.includes(p.id) && !isBotDriven(p) && canNudgeTarget(state, me.id, p, now)).map((p) => p.id) : [],
     phase: state.phase,
+    phaseStartedAt: phaseStartedAt(state),
+    pace: state.pace ?? 'quick',
+    phaseEndsAt: state.phaseEndsAt,
+    serverNow: now,
+    pendingTargetId: state.pendingTargetId,
     patchCount: state.patchCount,
     exploitCount: state.exploitCount,
     presidentId: state.presidentId,
@@ -1256,10 +1374,10 @@ async function buildSnapshotView(
     deadIds: state.dead,
     termLimited: blacklist(state),
     investigatedIds: state.investigated ?? [],
-    lastVotes: state.lastVotes ?? null,
-    votedCount: state.votes ? Object.keys(state.votes).length : null,
-    votedIds: state.phase === 'vote' ? Object.keys(state.votes ?? {}) : [],
-    botTurn: players.some((p) => needed.includes(p.id) && botReady(p, now)),
+    ...voteView(state),
+    botReadyAt,
+    botTurn: (tableBotAt === undefined || (botReadyAt !== undefined && now >= botReadyAt))
+      && players.some((p) => needed.includes(p.id) && botReady(p, now)),
     canDriveBots,
     markAfkIds: canDriveBots ? players.filter((p) => p.id !== me.id && canMarkAfk(state, p, needed, now)).map((p) => p.id) : [],
     practice: players.some((p) => p.is_bot) || Boolean(state.everAfk?.includes(me.id)),

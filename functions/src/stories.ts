@@ -116,6 +116,10 @@ export function pickStory(recent: readonly number[]): { id: number; text: string
 }
 
 export type NarratorMoment =
+  | 'debate'
+  | 'vote_reveal'
+  | 'claims'
+  | 'last_words'
   | 'first_patch'
   | 'first_exploit'
   | 'chaos'
@@ -125,6 +129,10 @@ export type NarratorMoment =
   | 'black_win';
 
 const NARRATION: Record<NarratorMoment, readonly string[]> = {
+  debate: ['The floor is open. Trust is up for review.'],
+  vote_reveal: ['The last ballot clicks into place.'],
+  claims: ['The policy is on the books. The story is still up for debate.'],
+  last_words: ['One voice cuts through the room before the terminal goes quiet.'],
   first_patch: [
     'The first patch lands. Somewhere, an engineer exhales.',
     'A fix goes in, and the system breathes a little easier.',
