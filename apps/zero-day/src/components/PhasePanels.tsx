@@ -5,19 +5,18 @@ import { UnlockToast } from './UnlockToast';
 import { ShieldCheck, Bug, Hammer, Check, X, Skull, ShieldQuestion, ScrollText } from 'lucide-react';
 import { finalNarratorLines } from './TableFlair';
 import { PolicyCard } from './PolicyBoard';
-import { motion, useReducedMotion } from 'motion/react';
 import { waitingOnYou } from '@/lib/gameCues';
 import { BTC_PAYOUT } from '@/lib/cosmetics';
 import { VictoryEffects } from './VictoryEffects';
-import { RevokeStamp, VoteBanner } from './TableCues';
-import type { VoteReveal } from '@/lib/useTableCues';
+import { RevokeStamp } from './TableCues';
+import { Term } from './Term';
+import type { ReactNode } from 'react';
 import { useCharacterMoods } from '@/lib/useCharacterMoods';
 
 export { HandPanel } from './HandPanel';
 
-export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, error }: {
+export function GameOver({ snapshot, revoked, onPlayAgain, onLeave, busy, error }: {
   snapshot: Snapshot;
-  vote: VoteReveal | null;
   revoked: string[];
   busy: boolean;
   error: string | null;
@@ -38,7 +37,6 @@ export function GameOver({ snapshot, vote, revoked, onPlayAgain, onLeave, busy, 
     <div className="relative">
       {won !== null && winner && <VictoryEffects key={`${snapshot.code}:${g.startedAt}:${snapshot.you.id}`} won={won} team={winner} />}
       <div className={`relative ${t.panel} border rounded-2xl p-3 sm:p-4 text-center ${won === false ? 'zd-result-shake' : ''}`}>
-        {vote && <VoteBanner vote={vote} />}
         {won !== null && (
           <p className={`mx-auto w-fit rounded border px-3 py-1 font-mono text-xs font-bold tracking-[.18em] ${won
             ? whiteWon ? 'border-emerald-500/60 bg-emerald-950 text-emerald-200' : 'border-red-500/60 bg-red-950 text-rose-200'
@@ -143,89 +141,68 @@ function winText(reason: string | null | undefined, whiteWon: boolean): string {
   }
 }
 
-export function PhaseHint({ snapshot }: { snapshot: Snapshot }) {
-  const g = snapshot.game!;
+export function PhaseHint({ snapshot, quiet = false }: { snapshot: Snapshot; quiet?: boolean }) {
   const hint = phaseText(snapshot);
-  const reduced = useReducedMotion();
   if (!hint) return null;
   const you = waitingOnYou(snapshot);
   return (
-    <motion.div
-      key={`${g.phase}:${you}:${hint.title}:${hint.detail}`}
-      initial={reduced ? { opacity: 0.6 } : { opacity: 0.45, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.21, ease: 'easeOut' }}
-      role="status"
-      className={`flex items-center gap-2.5 rounded-xl border px-3 py-2 ${
-        you ? 'bg-amber-400/10 border-amber-400/40 text-amber-100' : 'bg-white/[0.03] border-white/10 text-slate-300'
-      }`}
-    >
-      <span className="relative flex h-2.5 w-2.5 shrink-0" aria-hidden="true">
-        {you && <span className="absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-70 motion-safe:animate-ping" />}
-        <span className={`relative inline-flex h-2.5 w-2.5 rounded-full ${you ? 'bg-amber-400' : 'bg-slate-500'}`} />
-      </span>
-      <div className="min-w-0">
-        <div className={`text-base font-bold leading-tight ${you ? 'text-amber-200' : 'text-slate-100'}`}>
-          {hint.title}
-          {you && <span className="ml-2 whitespace-nowrap text-[9px] uppercase tracking-wider text-amber-300 max-[420px]:sr-only">Your move</span>}
-          {!you && g.botTurn && <span className="ml-2 text-[10px] font-semibold uppercase tracking-widest text-slate-400">bot thinking</span>}
-        </div>
-        <div className="text-sm leading-snug">{hint.detail}</div>
-      </div>
-    </motion.div>
+    <div className={`min-w-0 break-words rounded-xl border px-3 py-2.5 ${you && !quiet
+      ? 'border-amber-400/40 bg-amber-400/10 text-amber-100' : 'border-white/10 bg-white/[0.03] text-slate-100'}`}>
+      <h3 className="text-lg font-bold leading-tight" aria-live="polite">{hint.title}</h3>
+      {hint.detail && <div className="mt-1 text-sm leading-snug text-slate-300">{hint.detail}</div>}
+    </div>
   );
 }
 
-function phaseText(snapshot: Snapshot): { title: string; detail: string } | null {
+function phaseText(snapshot: Snapshot): { title: string; detail?: ReactNode } | null {
   const g = snapshot.game!;
-  const isLead = g.presidentId === snapshot.you.id;
-  const isArchitect = g.chancellorId === snapshot.you.id;
-  const lead = (detail: string) => ({ title: 'You are the Team Lead', detail });
-  const arch = (detail: string) => ({ title: 'You are the Architect', detail });
+  const you = waitingOnYou(snapshot);
+  const nameOf = (id: string | null, fallback: string) => snapshot.players.find((p) => p.id === id)?.name ?? fallback;
+  const lead = nameOf(g.presidentId, 'the Team Lead');
+  const arch = nameOf(g.chancellorId, 'the Architect');
+  const action = (name: string, title: string, detail?: ReactNode) => ({
+    title: you ? `Your move: ${title}` : `Waiting for ${name}: ${title}`,
+    detail,
+  });
 
   switch (g.phase) {
     case 'nominate':
-      return isLead
-        ? lead('Pick an Architect from the seats.')
-        : { title: 'Waiting for the Team Lead', detail: 'They are nominating an Architect.' };
-    case 'vote':
-      if (snapshot.you.hasVoted) {
-        const detail = `Vote in — waiting for the others (${g.votedCount ?? 0}/${g.aliveIds.length}).`;
-        return isArchitect ? { title: 'You are the proposed Architect', detail }
-          : isLead ? lead(detail) : { title: 'Vote locked in', detail };
-      }
-      return isArchitect ? { title: 'You are the proposed Architect', detail: 'Approve the team or block it.' }
-        : isLead ? lead('Approve the team or block it.')
-          : { title: 'Vote on the team', detail: 'Approve the team or block it.' };
+      return action(lead, 'Nominate an Architect', you ? <>Pick an <Term id="architect">Architect</Term> from the seats.</> : 'They are nominating an Architect.');
+    case 'debate':
+      return action(lead, 'Call the vote', <>
+        <strong className="block text-slate-100">Make your case — is this team safe?</strong>
+        <span className="mt-1 block">{lead} (<Term id="team-lead">Team Lead</Term>) + {arch} (<Term id="architect">Architect</Term>)</span>
+      </>);
+    case 'vote': {
+      const remaining = (g.waitingIds ?? g.aliveIds.filter((id) => !g.votedIds?.includes(id)))
+        .map((id) => nameOf(id, 'another player'));
+      if (you) return { title: 'Your move: Vote on the team', detail: 'Approve the team or block it.' };
+      return {
+        title: remaining.length === 1 ? `Waiting for ${remaining[0]}: Vote on the team` : 'Waiting for votes',
+        detail: `${snapshot.you.hasVoted ? 'Your vote is in. ' : ''}${g.votedCount ?? 0}/${g.aliveIds.length} ballots cast.`,
+      };
+    }
+    case 'vote_reveal':
+      return { title: 'Waiting for the vote reveal', detail: 'The ballots are sealed.' };
     case 'legislate_president':
-      return isLead
-        ? lead('Discard one card face down. Pass the rest on.')
-        : isArchitect
-          ? { title: 'You are the Architect', detail: 'The Team Lead is choosing which card to bury.' }
-          : { title: 'Team Lead is choosing', detail: 'They are burying one card.' };
+      return action(lead, 'Discard one card', 'The two remaining cards go to the Architect.');
     case 'legislate_chancellor':
-      return isArchitect
-        ? arch('Choose one card to enact.')
-        : isLead
-          ? { title: 'You are the Team Lead', detail: 'The Architect is enacting a policy.' }
-          : { title: 'Architect is enacting', detail: 'They are choosing a policy.' };
+      return action(arch, 'Play one card', <>Choose which <Term id="patch">Patch</Term> or <Term id="exploit">Exploit</Term> goes on the board.</>);
     case 'veto_proposed':
-      return isLead
-        ? lead('The Architect wants to veto the hand. Accept?')
-        : isArchitect
-          ? arch('Veto proposed. The Team Lead decides.')
-          : { title: 'Veto proposed', detail: 'The Team Lead decides.' };
+      return action(lead, 'Decide on the veto', <>The Architect wants to <Term id="veto">discard both cards</Term> without playing either.</>);
+    case 'claims':
+      return action(lead, 'Hear the claims', 'Team Lead and Architect: tell the table what you saw.');
     case 'exec_investigate':
-      return isLead ? lead('Pick a player to background-check.') : { title: 'Background check', detail: 'The Team Lead is checking someone.' };
+      return action(lead, 'Run a background check', <><Term id="background-check">Background check</Term>: secretly learn a player’s team. The Lead can lie about what they learned.</>);
     case 'exec_peek':
-      return isLead ? lead('Inspect the next 3 cards.') : { title: 'Deck peek', detail: 'The Team Lead is inspecting the queue.' };
+      return action(lead, 'Peek at the deck', <><Term id="deck-peek">Deck peek</Term>: secretly see the next three cards without changing their order.</>);
     case 'exec_pick':
-      return isLead ? lead('Hand-pick the next Team Lead.') : { title: 'Choosing a successor', detail: 'The Team Lead is picking the next Lead.' };
+      return action(lead, 'Pick the next Team Lead', <><Term id="pick-lead">Pick next Lead</Term>: choose who leads the next round instead of following seat order.</>);
     case 'exec_execute':
-      return isLead
-        ? lead('Revoke someone. If they are the Root, White Hats win.')
-        : { title: 'Revoking access', detail: 'The Team Lead is revoking a player.' };
-    default:
+      return action(lead, 'Pick someone to revoke', <><Term id="revoke">Revoke</Term>: lock a player out of the game. If they’re the Root, White Hats win.</>);
+    case 'last_words':
+      return action(lead, 'Decide whether to revoke', <><Term id="revoke">Revoke</Term>: lock a player out of the game.</>);
+    case 'game_over':
       return null;
   }
 }

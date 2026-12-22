@@ -399,4 +399,477 @@ check('snapshot rev is a stable 12-hex tag and only an exact match is unchanged'
   assert.equal(snapshotReply({ ...flipped, rev: snapshotRev(flipped) }, rev).unchanged, undefined);
 });
 
-console.log(`\n${passed} checks passed`);
+// ---- Table Talk (paced) server tests ----
+check('new rooms require an explicit table-talk-capable client for the paced default', () => {
+  for (const version of [undefined, null, 0, 1, '2', 2.5]) assert.equal(rules.newRoomPace(version), 'quick');
+  for (const version of [2, 3]) assert.equal(rules.newRoomPace(version), 'table');
+});
+
+const T0 = 1_000_000;
+const SEATS = ['a', 'b', 'c', 'd', 'e'];
+const idName = (id) => id;
+
+// Deterministic 5-seat table: a leads, roles fixed (root = e, black = d).
+function forced(pace, debateSeconds = 30) {
+  const state = rules.startGame(SEATS, 0, null, 0, { pace, debateSeconds });
+  state.roles = { a: 'white', b: 'white', c: 'white', d: 'black', e: 'root' };
+  state.leadIdx = 0;
+  state.presidentId = 'a';
+  state.startedAt = T0;
+  state.phaseStartedAt = T0;
+  return state;
+}
+const castAll = (state, ids, approve, now) => {
+  for (const id of ids) assert.equal(engine.vote(state, id, approve, idName, now).error, undefined);
+};
+// Table pace: nominate, let the debate expire, return the time the vote opened.
+function toVote(state, target, now = T0) {
+  assert.equal(engine.nominate(state, 'a', target, now).error, undefined);
+  assert.equal(state.phase, 'debate');
+  assert.equal(engine.advanceTimedPhase(state, idName, now + 30_000), true);
+  assert.equal(state.phase, 'vote');
+  return now + 30_000;
+}
+// Casts all votes and returns the reveal time.
+function voteAll(state, approve, now) {
+  castAll(state, SEATS, approve, now);
+  assert.equal(state.phase, 'vote_reveal');
+  assert.equal(typeof state.voteRevealAt, 'number');
+  return state.voteRevealAt;
+}
+
+check('quick pace and a legacy game with no pace keep the original flow', () => {
+  const legacy = forced('quick');
+  delete legacy.pace;
+  for (const state of [legacy, forced('quick')]) {
+    const lead = state.presidentId;
+    const target = SEATS.find((id) => id !== lead);
+    assert.equal(engine.nominate(state, lead, target).error, undefined);
+    assert.equal(state.phase, 'vote');
+    for (const id of SEATS) assert.equal(engine.vote(state, id, false, idName).error, undefined);
+    assert.equal(state.phase, 'nominate');
+    assert.equal(state.failCount, 1);
+    assert.equal(Object.keys(state.lastVotes).length, 5);
+    assert.equal(engine.advanceTimedPhase(state, idName), false);
+    assert.equal(state.voteRevealAt, undefined);
+    state.phase = 'legislate_chancellor';
+    state.chancellorId = 'c';
+    state.chancellorHand = ['black', 'white'];
+    state.exploitCount = 3;
+    assert.equal(engine.chancellorEnact(state, 'c', 0).error, undefined);
+    assert.equal(state.phase, 'exec_execute');
+    const victim = SEATS.find((id) => id !== state.presidentId && state.roles[id] !== 'root');
+    assert.equal(engine.execute(state, state.presidentId, victim, idName).error, undefined);
+    assert.ok(state.dead.includes(victim));
+    assert.equal(state.phase, 'nominate');
+  }
+});
+
+check('table pace nominate opens a debate, only the Lead can call the vote early', () => {
+  const state = forced('table', 0);
+  assert.equal(engine.nominate(state, 'a', 'b', T0).error, undefined);
+  assert.equal(state.phase, 'debate');
+  assert.equal(state.phaseEndsAt, undefined);
+  assert.equal(engine.advanceTimedPhase(state, idName, T0 + 300_000), false);
+  assert.deepEqual(bots.actorsNeeded(state), ['a']);
+  assert.ok(engine.dispatch(state, 'b', { move: 'call_vote' }, idName, T0 + 1000).error, 'non-Lead call_vote rejected');
+  assert.ok(engine.dispatch(state, 'e', { move: 'call_vote' }, idName, T0 + 1000).error);
+  assert.equal(state.phase, 'debate');
+  assert.ok(engine.vote(state, 'b', true, idName, T0 + 1000).error, 'no voting during debate');
+  assert.equal(engine.dispatch(state, 'a', { move: 'call_vote' }, idName, T0 + 2000).error, undefined);
+  assert.equal(state.phase, 'vote');
+  assert.ok(engine.dispatch(state, 'a', { move: 'call_vote' }, idName, T0 + 2000).error, 'cannot call the vote twice');
+});
+
+check('a table debate expires only at its deadline', () => {
+  const state = forced('table', 30);
+  assert.equal(engine.nominate(state, 'a', 'b', T0).error, undefined);
+  assert.equal(state.phaseEndsAt, T0 + 30_000);
+  assert.equal(engine.advanceTimedPhase(state, idName, T0 + 29_999), false);
+  assert.equal(state.phase, 'debate');
+  assert.equal(engine.advanceTimedPhase(state, idName, T0 + 30_000), true);
+  assert.equal(state.phase, 'vote');
+  assert.equal(state.phaseEndsAt, undefined);
+  assert.equal(engine.advanceTimedPhase(state, idName, T0 + 31_000), false);
+  assert.ok(engine.dispatch(state, 'a', { move: 'nominate', playerId: 'c' }, idName, T0).error);
+});
+
+check('hidden ballot: nothing changes before the reveal, outcome applies after (pass)', () => {
+  const state = forced('table');
+  const now = toVote(state, 'b');
+  castAll(state, ['a', 'b', 'c'], true, now);
+  let view = engine.voteView(state);
+  assert.equal(view.votedCount, 3);
+  assert.deepEqual([...view.votedIds].sort(), ['a', 'b', 'c']);
+  assert.ok(!view.lastVotes, 'no ballots exposed mid-vote');
+  castAll(state, ['d', 'e'], false, now);
+  const revealAt = state.voteRevealAt;
+  assert.equal(typeof revealAt, 'number');
+  assert.equal(revealAt, now + 3000);
+  assert.equal(state.phase, 'vote_reveal');
+  assert.equal(state.failCount, 0);
+  assert.equal(state.lastChancellorId, null);
+  assert.equal(state.hand, null);
+  view = engine.voteView(state);
+  assert.equal(view.votedCount, 5);
+  assert.equal(view.voteRevealAt, revealAt);
+  assert.ok(!view.lastVotes);
+  assert.deepEqual(bots.actorsNeeded(state), [], 'nobody acts during the reveal');
+  assert.equal(engine.advanceTimedPhase(state, idName, revealAt - 1), false);
+  assert.equal(state.phase, 'vote_reveal');
+  assert.equal(engine.advanceTimedPhase(state, idName, revealAt), true);
+  assert.equal(state.phase, 'legislate_president');
+  assert.equal(state.lastChancellorId, 'b');
+  assert.equal(state.hand.length, 3);
+  const after = engine.voteView(state);
+  const beforeRev = snapshotRev({ game: { ...view, phase: 'vote_reveal' } });
+  const afterView = { game: { ...after, phase: state.phase } };
+  assert.notEqual(snapshotRev(afterView), beforeRev);
+  assert.equal(snapshotReply({ ...afterView, rev: snapshotRev(afterView) }, beforeRev).unchanged, undefined);
+  assert.equal(Object.keys(after.lastVotes).length, 5);
+  assert.equal(after.lastVotes.a, true);
+  assert.equal(after.lastVotes.d, false);
+});
+
+check('expired phases project before persistence, and acts consume the same prepared hand', () => {
+  const state = forced('table');
+  assert.equal(engine.nominate(state, 'a', 'b', T0).error, undefined);
+  assert.equal(engine.projectTimedPhase(state, state.phaseEndsAt - 1), state);
+  assert.equal(engine.projectTimedPhase(state, state.phaseEndsAt).phase, 'vote');
+  assert.equal(state.phase, 'debate');
+  const opensAt = state.phaseEndsAt;
+  assert.equal(engine.advanceTimedPhase(state, idName, opensAt + 1), true);
+  const revealAt = voteAll(state, true, opensAt + 2);
+  assert.ok(state.pendingResolution, 'prepared resolution is server-only');
+  assert.equal(engine.projectTimedPhase(state, revealAt - 1), state);
+  assert.equal(engine.voteView(state).lastVotes, null);
+  assert.equal(state.hand, null);
+  const projected = engine.projectTimedPhase(state, revealAt);
+  assert.equal(state.phase, 'vote_reveal');
+  assert.equal(projected.phase, 'legislate_president');
+  assert.equal(projected.pendingResolution, undefined);
+  assert.equal(projected.phaseStartedAt, revealAt);
+  assert.deepEqual(engine.projectTimedPhase(state, revealAt + 2000), projected);
+  assert.equal(engine.advanceTimedPhase(state, idName, revealAt + 100), true);
+  assert.deepEqual(state, projected);
+  const [discarded, ...remaining] = projected.hand;
+  assert.equal(engine.dispatch(state, 'a', { move: 'discard', cardIdx: 0 }, idName).error, undefined);
+  assert.equal(state.discard.at(-1), discarded);
+  assert.deepEqual(state.chancellorHand, remaining);
+  assert.deepEqual(projected.hand, [discarded, ...remaining]);
+});
+
+check('hidden ballot: a failed vote rotates the Lead only after the reveal', () => {
+  const state = forced('table');
+  const now = toVote(state, 'b');
+  const revealAt = voteAll(state, false, now);
+  assert.equal(state.presidentId, 'a');
+  assert.equal(state.failCount, 0);
+  assert.equal(engine.advanceTimedPhase(state, idName, revealAt), true);
+  assert.equal(state.failCount, 1);
+  assert.equal(state.presidentId, 'b');
+  assert.equal(state.phase, 'nominate');
+});
+
+check('hidden ballot: the third failed vote enacts chaos after the reveal', () => {
+  const state = forced('table');
+  state.failCount = 2;
+  state.deck = ['white', 'black', 'black'];
+  const now = toVote(state, 'b');
+  const revealAt = voteAll(state, false, now);
+  assert.equal(state.patchCount + state.exploitCount, 0);
+  assert.equal(engine.advanceTimedPhase(state, idName, revealAt), true);
+  assert.equal(state.failCount, 0);
+  assert.equal(state.patchCount + state.exploitCount, 1);
+  assert.equal(state.lastChancellorId, null);
+  assert.equal(state.phase, 'nominate', 'chaos never has claims or a power');
+});
+
+check('hidden ballot: electing Root after 3 exploits is an instant win after the reveal', () => {
+  const state = forced('table');
+  state.exploitCount = 3;
+  const now = toVote(state, 'e');
+  const revealAt = voteAll(state, true, now);
+  assert.equal(state.winner, null);
+  assert.equal(engine.advanceTimedPhase(state, idName, revealAt), true);
+  assert.equal(state.phase, 'game_over');
+  assert.equal(state.winner, 'black');
+  assert.equal(state.winReason, 'root_elected');
+});
+
+// Table pace play from a passed vote through the legislative session.
+function toEnact(card) {
+  const state = forced('table');
+  state.deck = ['black', 'white', 'black', 'white', 'black', 'white'];
+  const now = toVote(state, 'b');
+  engine.advanceTimedPhase(state, idName, voteAll(state, true, now));
+  assert.equal(state.phase, 'legislate_president');
+  state.hand = card === 'white' ? ['white', 'black', 'black'] : ['black', 'black', 'white'];
+  assert.equal(engine.presidentDiscard(state, 'a', 2).error, undefined);
+  const idx = state.chancellorHand.indexOf(card);
+  assert.equal(engine.chancellorEnact(state, 'b', idx).error, undefined);
+  return state;
+}
+
+check('claims: Lead and Architect-enacted cards enter claims, then route to the next round without a power', () => {
+  const state = toEnact('white');
+  assert.equal(state.phase, 'claims');
+  assert.deepEqual(bots.actorsNeeded(state), [state.presidentId]);
+  assert.ok(engine.dispatch(state, 'c', { move: 'continue' }, idName, T0 + 99_000).error, 'only the Lead continues');
+  assert.equal(engine.dispatch(state, 'a', { move: 'continue' }, idName, T0 + 99_000).error, undefined);
+  assert.equal(state.phase, 'nominate');
+  assert.equal(state.presidentId, 'b');
+});
+
+check('claims: a power-granting exploit routes from claims to the power phase', () => {
+  const state = forced('table');
+  state.exploitCount = 3; // 4th exploit is the execute power at every table size
+  state.deck = ['black', 'black', 'black', 'white', 'white', 'white'];
+  state.lastChancellorId = null;
+  const now = toVote(state, 'b');
+  engine.advanceTimedPhase(state, idName, voteAll(state, true, now));
+  state.hand = ['black', 'black', 'white'];
+  engine.presidentDiscard(state, 'a', 2);
+  engine.chancellorEnact(state, 'b', 0);
+  assert.equal(state.exploitCount, 4);
+  assert.equal(state.phase, 'claims');
+  assert.equal(engine.dispatch(state, 'a', { move: 'continue' }, idName, T0 + 99_000).error, undefined);
+  assert.equal(state.phase, 'exec_execute');
+});
+
+check('last words: cancel returns to the execute pick, confirm locks out and the Root ends the game', () => {
+  const make = () => {
+    const state = forced('table');
+    state.phase = 'exec_execute';
+    state.exploitCount = 4;
+    return state;
+  };
+  const cancelled = make();
+  assert.equal(engine.dispatch(cancelled, 'a', { move: 'execute', playerId: 'c' }, idName, T0).error, undefined);
+  assert.equal(cancelled.phase, 'last_words');
+  assert.deepEqual(bots.actorsNeeded(cancelled), ['a']);
+  assert.equal(cancelled.pendingTargetId, 'c');
+  assert.ok(!cancelled.dead.includes('c'), 'nobody is locked out before confirmation');
+  assert.ok(engine.dispatch(cancelled, 'b', { move: 'cancel_execute' }, idName, T0).error);
+  assert.equal(engine.dispatch(cancelled, 'a', { move: 'cancel_execute' }, idName, T0).error, undefined);
+  assert.equal(cancelled.phase, 'exec_execute');
+  assert.deepEqual(cancelled.dead, []);
+  assert.equal(cancelled.pendingTargetId, undefined);
+
+  const confirmed = make();
+  engine.dispatch(confirmed, 'a', { move: 'execute', playerId: 'c' }, idName, T0);
+  assert.ok(engine.dispatch(confirmed, 'b', { move: 'confirm_execute' }, idName, T0).error);
+  assert.equal(engine.dispatch(confirmed, 'a', { move: 'confirm_execute' }, idName, T0).error, undefined);
+  assert.deepEqual(confirmed.dead, ['c']);
+  assert.equal(confirmed.pendingTargetId, undefined);
+  assert.equal(confirmed.phase, 'nominate');
+
+  const root = make();
+  engine.dispatch(root, 'a', { move: 'execute', playerId: 'e' }, idName, T0);
+  engine.dispatch(root, 'a', { move: 'confirm_execute' }, idName, T0);
+  assert.equal(root.phase, 'game_over');
+  assert.equal(root.winner, 'white');
+  assert.equal(root.winReason, 'root_locked_out');
+});
+
+check('game-winning enactments, including chaos, skip claims', () => {
+  for (const card of ['white', 'black']) {
+    const win = forced('table');
+    win.patchCount = card === 'white' ? 4 : 0;
+    win.exploitCount = card === 'black' ? 5 : 0;
+    const now = toVote(win, 'b');
+    engine.advanceTimedPhase(win, idName, voteAll(win, true, now));
+    win.hand = [card, 'white', 'black'];
+    assert.equal(engine.presidentDiscard(win, 'a', 2).error, undefined);
+    assert.equal(engine.chancellorEnact(win, 'b', 0).error, undefined);
+    assert.equal(win.phase, 'game_over');
+    assert.equal(win.winner, card);
+  }
+
+  const chaos = forced('table');
+  chaos.failCount = 2;
+  chaos.patchCount = 4;
+  chaos.deck = ['black', 'white', 'white'];
+  const t = toVote(chaos, 'b');
+  engine.advanceTimedPhase(chaos, idName, voteAll(chaos, false, t));
+  assert.equal(chaos.winner, 'white');
+  assert.equal(chaos.winReason, 'patches');
+});
+
+check('bots and AFK replacements advance each new Lead phase after four seconds; a human Lead does not', () => {
+  for (const [phase, expected] of [['debate', 'vote'], ['claims', 'nominate'], ['last_words', 'nominate']]) {
+    for (const replaced of [false, true]) {
+      const state = forced('table');
+      state.phase = phase;
+      state.chancellorId = 'b';
+      state.history = [{ leadId: 'a', archId: 'b', card: 'white' }];
+      if (phase === 'last_words') state.pendingTargetId = 'c';
+      if (!replaced) delete state.phaseStartedAt; // Fallback to startedAt.
+      assert.deepEqual(bots.actorsNeeded(state), ['a']);
+      const isAfkHuman = (id) => replaced && id === 'a';
+      assert.equal(bots.runBotStep(state, (id) => id !== 'a', idName, isAfkHuman, T0 + 5000).acted, 0);
+      assert.equal(bots.runBotStep(state, () => true, idName, isAfkHuman, T0 + 3999).acted, 0);
+      assert.equal(bots.tableBotReadyAt(state), T0 + 4000);
+      assert.deepEqual(bots.runBotStep(state, () => true, idName, isAfkHuman, T0 + 4000), { acted: 1 });
+      assert.equal(state.phase, expected);
+      assert.deepEqual(state.everAfk, replaced ? ['a'] : []);
+    }
+  }
+});
+
+check('bots do not act during a vote reveal and can finish a table-pace game', () => {
+  const state = forced('table');
+  const now = toVote(state, 'b');
+  const revealAt = voteAll(state, true, now);
+  assert.equal(bots.runBotStep(state, () => true, idName, () => false, revealAt - 1).acted, 0);
+  let t = revealAt;
+  for (let steps = 0; state.phase !== 'game_over'; steps++) {
+    assert.ok(steps < 2000, 'table pace bot game stalled');
+    t += 5_000;
+    if (engine.advanceTimedPhase(state, idName, t)) continue;
+    const res = bots.runBotStep(state, () => true, idName, () => false, t);
+    assert.ok(!res.error, res.error);
+    assert.equal(res.acted > 0, true, `no bots moved in ${state.phase}`);
+  }
+  assert.ok(state.winReason);
+});
+
+check('snapshot rev ignores game.serverNow but still tracks real changes', () => {
+  const view = { status: 'playing', game: { phase: 'debate', serverNow: 1000, voteRevealAt: null }, you: { id: 'a' } };
+  const rev = snapshotRev(view);
+  const later = { ...view, game: { ...view.game, serverNow: 2000 } };
+  assert.equal(snapshotRev(later), rev);
+  assert.deepEqual(snapshotReply({ ...later, rev }, rev), { unchanged: true, rev });
+  assert.notEqual(snapshotRev({ ...view, game: { ...view.game, phase: 'vote' } }), rev);
+  assert.notEqual(snapshotRev({ ...view, game: { ...view.game, voteRevealAt: 5 } }), rev);
+});
+
+// Exercise the real HTTP handler without local credentials or a Firestore
+// process. Aborted attempts discard staged writes, like Firestore does.
+async function checkGameRequests() {
+  const { createHash } = require('node:crypto');
+  const { EventEmitter } = require('node:events');
+  const firestore = require('firebase-admin/firestore');
+  const code = 'ABCDE';
+  const token = 'host-token';
+  const hash = createHash('sha256').update(token).digest('hex');
+  const timestamp = { toMillis: () => Date.now() };
+  const rows = new Map(SEATS.map((id, seat) => [`zd_players/${id}`, {
+    roomId: 'room', name: id, seat, is_host: id === 'a', token_hash: id === 'a' ? hash : '', last_seen: timestamp,
+  }]));
+  const aborts = [];
+  const attempts = [];
+  let nextId = 0;
+  function collection(name) {
+    const docs = (field, value) => ({
+      limit: () => docs(field, value),
+      get: async () => {
+        const matching = [...rows].filter(([key, data]) => key.startsWith(`${name}/`) && data[field] === value);
+        return { docs: await Promise.all(matching.map(([key]) => collection(name).doc(key.split('/')[1]).get())), empty: !matching.length };
+      },
+    });
+    return {
+      where: (field, _op, value) => docs(field, value),
+      doc(id = `new-${++nextId}`) {
+        const key = `${name}/${id}`;
+        return {
+          key,
+          get: async () => {
+            const data = rows.get(key);
+            return { id, exists: data !== undefined, data: () => data, get: (field) => field === 'state' ? structuredClone(data?.state) : data?.[field] };
+          },
+        };
+      },
+      add: async () => {},
+    };
+  }
+  const getFirestore = firestore.getFirestore;
+  firestore.getFirestore = () => ({ settings() {}, collection, async runTransaction(fn, options) {
+    const writes = [];
+    if (options) attempts.push(options.maxAttempts);
+    const result = await fn({
+      get: (ref) => ref.get(),
+      set: (ref, data) => writes.push(() => rows.set(ref.key, data)),
+      update: (ref, data) => writes.push(() => rows.set(ref.key, { ...rows.get(ref.key), ...data })),
+    });
+    if (options && aborts.length) throw Object.assign(new Error('simulated contention'), { code: aborts.shift() });
+    writes.forEach((write) => write());
+    return result;
+  } });
+  let game;
+  try { ({ game } = require(path.join(lib, 'index.js'))); } finally { firestore.getFirestore = getFirestore; }
+  async function post(data) {
+    const res = new EventEmitter();
+    const response = {};
+    res.status = (status) => { response.status = status; return res; };
+    res.set = () => res;
+    res.json = (body) => { response.body = body; res.emit('finish'); };
+    await game({ method: 'POST', headers: {}, get: () => undefined, body: { code, token, ...data } }, res);
+    return response;
+  }
+  const roomKey = 'zd_rooms/room';
+  const gameKey = 'zd_games/room';
+  const room = (pace, status = 'lobby') => rows.set(roomKey, { code, pace, status, storyteller: false });
+  const expectReload = { status: 409, body: { error: 'Please reload the page to join this room (new version).' } };
+  room('table');
+  assert.deepEqual(await post({ action: 'join', name: 'Stale' }), expectReload);
+  assert.deepEqual(await post({ action: 'start' }), expectReload);
+  room('table', 'playing');
+  const debate = forced('table');
+  engine.nominate(debate, 'a', 'b', T0);
+  rows.set(gameKey, { state: debate });
+  const callVote = { action: 'act', move: 'call_vote' };
+  assert.deepEqual(await post(callVote), expectReload);
+  check('table join, start and act require a current client', () => {
+    assert.equal(rows.get(gameKey).state.phase, 'debate');
+  });
+
+  aborts.push(10, 'aborted');
+  attempts.length = 0;
+  const raced = await post({ ...callVote, clientVersion: 2 });
+  check('expired debate call_vote succeeds after two single-attempt contention retries', () => {
+    assert.deepEqual(attempts, [1, 1, 1]);
+    assert.equal(raced.status, 200);
+    assert.equal(raced.body.game.phase, 'vote');
+    assert.equal(rows.get(gameKey).state.phase, 'vote');
+    assert.equal(rows.get(gameKey).state.log.filter((line) => line === 'Debate time is up. Voting opens.').length, 1);
+  });
+
+  const terminal = forced('table');
+  terminal.exploitCount = 3;
+  toVote(terminal, 'e');
+  voteAll(terminal, true, T0 + 30_000);
+  rows.set(gameKey, { state: terminal });
+  aborts.push(10);
+  attempts.length = 0;
+  const sealed = await post({ action: 'snapshot' });
+  check('contended deadline returns the stored sealed ballots after a single attempt', () => {
+    assert.deepEqual(attempts, [1]);
+    assert.equal(sealed.status, 200);
+    assert.equal(sealed.body.game.phase, 'vote_reveal');
+    assert.equal(sealed.body.game.lastVotes, null);
+  });
+  const nudge = await post({ action: 'nudge', playerId: 'b' });
+  check('nudge commits a terminal deadline before reporting no active phase', () => {
+    assert.deepEqual(nudge, { status: 400, body: { error: 'There is no active phase to nudge in.' } });
+    assert.equal(rows.get(gameKey).state.phase, 'game_over');
+    assert.equal(rows.get(roomKey).winCount, 1);
+  });
+
+  room('quick');
+  const joined = await post({ action: 'join', name: 'Legacy' });
+  const started = await post({ action: 'start' });
+  rows.set(gameKey, { state: forced('quick') });
+  const acted = await post({ action: 'act', move: 'nominate', playerId: 'b' });
+  check('quick room join, start and act still work without clientVersion', () => {
+    assert.equal(joined.status, 200);
+    assert.equal(started.status, 200);
+    assert.equal(acted.status, 200);
+    assert.equal(acted.body.game.phase, 'vote');
+  });
+}
+
+checkGameRequests().then(() => console.log(`\n${passed} checks passed`)).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

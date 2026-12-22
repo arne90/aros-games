@@ -1,22 +1,32 @@
-import type { CSSProperties } from 'react';
-import { VOTE_STEP_MS, VOTE_TAG_MS } from '@/lib/gameCues';
+import { CircleCheck, CircleX } from 'lucide-react';
+import type { Snapshot } from '@/lib/types';
+import { votePassed } from '@/lib/gameCues';
+import './tableTalk.css';
 import type { VoteReveal } from '@/lib/useTableCues';
 
-export function VoteBanner({ vote }: { vote: VoteReveal }) {
+export function VoteResult({ snapshot, cue }: { snapshot: Snapshot; cue: VoteReveal | null }) {
+  const g = snapshot.game!;
+  const ballot = g.lastVotes;
+  if (!ballot || g.phase === 'vote' || g.phase === 'vote_reveal' || g.phase === 'debate') return null;
+  const passed = votePassed(ballot);
+  const showsStandingResult = passed
+    ? g.phase === 'legislate_president' || g.winReason === 'root_elected'
+    : g.phase === 'nominate';
+  if (!cue && !showsStandingResult) return null;
+  const yes = cue?.approve ?? Object.values(ballot).filter(Boolean).length;
+  const no = Object.keys(ballot).length - yes;
+  const architect = cue?.architect ?? snapshot.players.find((p) => p.id === g.chancellorId)?.name;
+  const failed = cue?.failedVotes ?? (g.failCount || 3);
+  const Icon = passed ? CircleCheck : CircleX;
   return (
-    <div
-      role="status"
-      key={vote.id}
-      className={`pointer-events-none absolute z-10 inset-x-3 top-1/2 -translate-y-1/2 flex justify-center`}
-    >
-      <div
-        className={`rounded-lg border px-5 py-2 shadow-lg font-mono font-black tracking-[0.32em] text-lg sm:text-2xl animate-zd-vote-banner ${
-          vote.passed ? 'bg-emerald-950 border-emerald-400 text-emerald-200' : 'bg-red-950 border-red-400 text-red-200'
-        }`}
-        style={{ '--zd-vote-delay': `${Math.max(0, vote.voters.length - 1) * VOTE_STEP_MS + VOTE_TAG_MS}ms` } as CSSProperties}
-      >
-        {vote.passed ? 'PASSED' : 'BLOCKED'}
-      </div>
+    <div key={cue?.id ?? g.voteRevealAt} data-ballot-result data-ballot-flip={cue ? true : undefined} role="status"
+      className={`flex items-start gap-2.5 rounded-xl border p-3 text-base font-black leading-snug ${passed
+        ? 'border-emerald-300/70 bg-emerald-950 text-emerald-50' : 'border-rose-300/70 bg-rose-950 text-rose-50'}`}>
+      <Icon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0" />
+      <span>{passed ? 'Team approved' : 'Team blocked'} <span className="whitespace-nowrap tabular-nums">{yes}–{no}</span>
+        {passed ? (architect ? ` — ${architect} is Architect` : '') : ` — failed votes ${failed}/3`}
+        {!passed && failed === 3 && <span className="mt-0.5 block text-sm font-medium">An emergency card was played.</span>}
+      </span>
     </div>
   );
 }

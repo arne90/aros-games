@@ -1,0 +1,34 @@
+@media (prefers-reduced-motion: no-preference) {
+  [data-ballot-flip] {
+    animation: zd-tally-flip 220ms ease-out both;
+  }
+}
+
+@keyframes zd-tally-flip {
+  from { transform: perspective(28rem) rotateX(-65deg); opacity: .35; }
+  to { transform: perspective(28rem) rotateX(0deg); opacity: 1; }
+}
+
+/* Cards and revoke confirmation need room below the headline/result card. */
+@media (max-width: 759px) and (min-height: 521px) {
+  .zd-table-shell[data-table-phase="legislate_president"],
+  .zd-table-shell[data-table-phase="legislate_chancellor"],
+  .zd-table-shell[data-table-phase="last_words"] {
+    --zd-talk-dock-h: min(21rem, 42dvh);
+  }
+  .zd-table-shell[data-table-phase]:not([data-table-phase="game_over"]) .zd-table-action {
+    max-height: var(--zd-talk-dock-h, var(--zd-dock-h, 48dvh));
+  }
+  .zd-table-shell[data-table-phase]:has(.zd-table-grid:not([data-phase="game_over"])) {
+    padding-bottom: calc(var(--zd-talk-dock-h, var(--zd-dock-h, 0px)) + var(--zd-dock-inset) + 1rem);
+  }
+}
+
+/* Keep the waiting highlight on the compositor instead of repainting a growing shadow. */
+@media (prefers-reduced-motion: no-preference) {
+  .zd-table-shell .zd-waiting-pulse { animation-name: zd-table-waiting-opacity; }
+}
+@keyframes zd-table-waiting-opacity {
+  0%, 100% { opacity: .8; }
+  60% { opacity: .25; }
+}

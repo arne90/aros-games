@@ -13,6 +13,11 @@ export function stableStringify(value: unknown): string {
 /** Opaque 12-hex cache tag for a per-viewer snapshot (not a security measure). */
 export function snapshotRev(view: Record<string, unknown>): string {
   const { rev: _rev, ...rest } = view;
+  if (rest.game && typeof rest.game === 'object' && !Array.isArray(rest.game)) {
+    // The sample clock is volatile. Absolute deadlines and their effects stay hashed.
+    const { serverNow: _serverNow, ...game } = rest.game as Record<string, unknown>;
+    rest.game = game;
+  }
   return createHash('sha256').update(stableStringify(rest)).digest('hex').slice(0, 12);
 }
 

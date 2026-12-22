@@ -1,8 +1,10 @@
 import { Snapshot, Side } from '@/lib/types';
 import { themeOrDefault } from '@/lib/themes';
-import { ShieldCheck, Bug, Shield, BugOff, Search, Eye, UserCheck, Ban, Skull } from 'lucide-react';
+import { ShieldCheck, Bug, Shield, BugOff, Search, Eye, UserCheck, Ban, Skull, TriangleAlert, ChevronDown } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { votePassed, voteResolved } from '@/lib/gameCues';
+import { GLOSSARY, type GlossaryId } from '@/lib/glossary';
+import { Term } from './Term';
 
 const TOTAL_PATCH = 5;
 const TOTAL_EXPLOIT = 6;
@@ -17,12 +19,36 @@ function powerFor(slot: number, n: number): Power {
   return slot <= 2 ? 'investigate' : slot === 3 ? 'pick' : null;
 }
 
-const POWER_UI: Record<Exclude<Power, null>, { icon: ReactNode; label: string }> = {
-  investigate: { icon: <Search className="w-3.5 h-3.5" />, label: 'Check' },
-  peek: { icon: <Eye className="w-3.5 h-3.5" />, label: 'Peek' },
-  pick: { icon: <UserCheck className="w-3.5 h-3.5" />, label: 'Pick Lead' },
-  execute: { icon: <Ban className="w-3.5 h-3.5" />, label: 'Revoke' },
-};
+const POWER_UI = {
+  investigate: { Icon: Search, id: 'background-check', summary: 'secretly learn a player’s team' },
+  peek: { Icon: Eye, id: 'deck-peek', summary: 'secretly look at the next three cards' },
+  pick: { Icon: UserCheck, id: 'pick-lead', summary: 'choose who leads next' },
+  execute: { Icon: Ban, id: 'revoke', summary: 'lock a player out of the game' },
+} satisfies Record<NonNullable<Power>, { Icon: typeof Search; id: GlossaryId; summary: string }>;
+
+const EXPLOIT_NUMBERS = [1, 2, 3, 4, 5, TOTAL_EXPLOIT];
+
+export function PowerSchedule({ players }: { players: number }) {
+  return (
+    <dl className="space-y-1.5 text-xs sm:text-sm">
+      {EXPLOIT_NUMBERS.map((number) => {
+        const power = powerFor(number, players);
+        const entry = power && POWER_UI[power];
+        return (
+          <div key={number} className="flex items-baseline gap-2 border-t border-white/10 pt-1.5">
+            <dt className="shrink-0 font-mono text-rose-300" aria-label={`${number} Exploits`}>{number}</dt>
+            <dd className="min-w-0 flex-1">
+              {number === TOTAL_EXPLOIT ? <><Term id="black-hat">Black Hats</Term> win</> : entry
+                ? <><Term id={entry.id}>{GLOSSARY[entry.id].term}</Term> — {entry.summary}</>
+                : <span className="text-slate-400">No power</span>}
+              {number === 5 && <> · <Term id="veto">Veto</Term> unlocked</>}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
 
 export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
   const t = themeOrDefault(snapshot.theme);
@@ -47,15 +73,21 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
     }
     if (before.exploitCount < 3 && g.exploitCount >= 3) setDanger(true);
   }, [g, failedPulse]);
-  const exploitSlots = Array.from({ length: TOTAL_EXPLOIT }, (_, i) => {
-    if (i === TOTAL_EXPLOIT - 1) return { icon: <Skull className="w-3.5 h-3.5" />, label: 'Breach' };
-    const p = powerFor(i + 1, n);
-    return p ? POWER_UI[p] : null;
+  const nextUnlock = EXPLOIT_NUMBERS.find((number) => number > g.exploitCount && powerFor(number, n));
+  const nextPower = nextUnlock && powerFor(nextUnlock, n);
+  const next = nextPower && POWER_UI[nextPower];
+  const exploitSlots = EXPLOIT_NUMBERS.map((number) => {
+    if (number === TOTAL_EXPLOIT) return <Skull className="size-4" />;
+    const power = powerFor(number, n);
+    if (!power) return null;
+    const { Icon } = POWER_UI[power];
+    return <Icon className="size-4" />;
   });
   return (
     <div className={`${t.panel} border rounded-xl p-2 sm:p-2.5`}>
       <Track
-        label={`Security Patches — ${g.patchCount}/${TOTAL_PATCH}`}
+        label="Security Patches"
+        term="patch"
         count={g.patchCount}
         stampFrom={stamp.patch}
         flash="bg-emerald-200"
@@ -64,11 +96,12 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
         iconColor={t.patchIcon}
         textColor={t.patchText}
         icon={<ShieldCheck className="w-4 h-4" />}
-        slots={Array.from({ length: TOTAL_PATCH }, (_, i) => i === TOTAL_PATCH - 1 ? { icon: <ShieldCheck className="w-3.5 h-3.5" />, label: 'Secured' } : null)}
+        slots={Array.from({ length: TOTAL_PATCH }, (_, i) => i === TOTAL_PATCH - 1 ? <ShieldCheck className="size-4" /> : null)}
       />
       <div className="h-1.5" />
       <Track
-        label={`Zero-Day Exploits — ${g.exploitCount}/${TOTAL_EXPLOIT}`}
+        label="Zero-Day Exploits"
+        term="exploit"
         count={g.exploitCount}
         stampFrom={stamp.exploit}
         flash="bg-red-200"
@@ -80,35 +113,55 @@ export function PolicyBoard({ snapshot }: { snapshot: Snapshot }) {
         slots={exploitSlots}
         marker={3}
       />
-      <div className={`mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg bg-black/25 px-2 py-1 text-xs ${t.textDim}`}>
-        <VoteTracker fails={g.failCount} pulse={failedPulse} dim={t.textDim} accentBg={t.accentBg} />
-        {g.exploitCount >= 3 && (
-          <span className={`text-red-300 ${danger ? 'animate-zd-danger' : ''}`} title="If the Root is elected Architect now, the Black Hats win.">Root election wins for Black Hats</span>
+      <div className={`mt-2 space-y-1 px-0.5 text-xs leading-snug sm:text-sm ${t.text}`}>
+        {next && (
+          <p>
+            <strong>{nextUnlock === g.exploitCount + 1 ? 'Next Exploit unlocks' : `At ${nextUnlock} Exploits`}:</strong>{' '}
+            <Term id={next.id}>{GLOSSARY[next.id].term}</Term> — {next.summary}
+          </p>
         )}
-        {g.vetoUnlocked && <span className={t.accent} title="Architects can scrap a hand.">Veto unlocked</span>}
+        <p className="flex items-center gap-1.5 text-rose-200">
+          <Skull className="size-3.5 shrink-0" aria-hidden="true" />
+          <span><strong>6 Exploits:</strong> <Term id="black-hat">Black Hats</Term> win</span>
+        </p>
+        <details>
+          <summary className="group flex w-fit cursor-pointer list-none items-center gap-1 py-1 font-semibold text-slate-300 hover:text-white [&::-webkit-details-marker]:hidden">
+            <ChevronDown className="size-4 group-open:rotate-180" aria-hidden="true" /> Power legend · {n} players
+          </summary>
+          <div className="pb-1 pt-1"><PowerSchedule players={n} /></div>
+        </details>
+      </div>
+      {g.exploitCount >= 3 && g.phase !== 'game_over' && (
+        <p className={`my-2 flex items-start gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/10 px-2 py-1.5 text-xs font-semibold leading-snug text-rose-200 ${danger ? 'animate-zd-danger' : ''}`}>
+          <TriangleAlert className="mt-px size-4 shrink-0" aria-hidden="true" />
+          <span>3+ Exploits: electing the <Term id="root">Root</Term> as <Term id="architect">Architect</Term> wins for Black Hats</span>
+        </p>
+      )}
+      <div className={`mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-black/25 px-2 py-1.5 text-xs ${t.textDim}`}>
+        <VoteTracker fails={g.failCount} pulse={failedPulse} dim={t.text} accentBg={t.accentBg} />
+        {g.vetoUnlocked && <span className={t.accent}><Term id="veto">Veto</Term> unlocked</span>}
       </div>
     </div>
   );
 }
 
-function Track({ label, count, stampFrom, flash, total, color, iconColor, textColor, icon, slots, marker }: {
-  label: string; count: number; stampFrom: number; flash: string; total: number; color: string; iconColor: string; textColor: string; icon: ReactNode;
-  slots: ({ icon: ReactNode; label: string } | null)[]; marker?: number;
+function Track({ label, term, count, stampFrom, flash, total, color, iconColor, textColor, icon, slots, marker }: {
+  label: string; term: 'patch' | 'exploit'; count: number; stampFrom: number; flash: string; total: number; color: string; iconColor: string; textColor: string; icon: ReactNode;
+  slots: ReactNode[]; marker?: number;
 }) {
   return (
     <div>
       <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold mb-1">
-        <span className={iconColor}>{icon}</span>
-        <span className={textColor}>{label}</span>
+        <span aria-hidden="true" className={iconColor}>{icon}</span>
+        <span className={textColor}><Term id={term}>{label}</Term> — {count}/{total}</span>
       </div>
-      <div className="flex gap-1">
+      <div className="flex gap-1" aria-hidden="true">
         {Array.from({ length: total }).map((_, i) => {
           const filled = i < count;
           const slot = slots[i];
           return (
             <div
               key={i}
-              title={slot?.label}
               data-policy-slot={filled ? undefined : marker === undefined ? 'white' : 'black'}
               className={`relative h-9 flex-1 min-w-0 rounded-md border flex flex-col items-center justify-center ${
                 filled ? `${color} border-transparent shadow-lg ${i >= stampFrom ? 'animate-zd-stamp' : ''}` : 'border-white/10 bg-black/30'
@@ -119,12 +172,7 @@ function Track({ label, count, stampFrom, flash, total, color, iconColor, textCo
                   {i >= stampFrom && <span aria-hidden="true" className={`pointer-events-none absolute inset-0 rounded-[inherit] animate-zd-flash ${flash}`} />}
                   <span className={`${textColor} opacity-90`}>{icon}</span>
                 </>
-              ) : slot ? (
-                <>
-                  <span className="text-white/40">{slot.icon}</span>
-                  <span className="max-w-full truncate px-0.5 text-[9px] leading-none uppercase tracking-tight text-white/55 font-semibold">{slot.label}</span>
-                </>
-              ) : null}
+              ) : slot ? <span className="text-white/60">{slot}</span> : null}
             </div>
           );
         })}
@@ -138,7 +186,7 @@ function VoteTracker({ fails, pulse, dim, accentBg }: {
 }) {
   return (
     <>
-      <strong className="text-white">Failed votes <span className="font-mono">{fails}/3</span></strong>
+      <strong className="text-white"><Term id="failed-votes">Failed votes</Term> <span className="font-mono">{fails}/3</span></strong>
       {[0, 1, 2].map((i) => (
         <span
           key={i}
@@ -150,7 +198,7 @@ function VoteTracker({ fails, pulse, dim, accentBg }: {
           )}
         </span>
       ))}
-      <span title="At three failed votes, enact the top card of the deck." className={dim}>At 3: Chaos</span>
+      <span className={`basis-full ${dim}`}>3 failed votes: top card is enacted automatically</span>
     </>
   );
 }

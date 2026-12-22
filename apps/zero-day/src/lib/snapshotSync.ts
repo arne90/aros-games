@@ -1,4 +1,5 @@
 import type { Snapshot } from './types';
+import { waitingOnYou } from './gameCues';
 
 type Snap = Snapshot & Record<string, unknown>;
 
@@ -37,16 +38,24 @@ export function mergeSnapshot(prev: Snap | null, next: Snap): Snap {
   return changed ? (merged as Snap) : prev;
 }
 
-/** Poll faster when this player has something to do; slow down as the table goes quiet. */
-export function pollDelay(snap: Snapshot | null, quietPolls: number): number {
+/** Sample on receipt of each full snapshot; unchanged replies have no clock. */
+export function clockOffset(snap: Snapshot, now = Date.now()): number {
+  return typeof snap.game?.serverNow === 'number' ? snap.game.serverNow - now : 0;
+}
+
+/** Idle polling stays slow except when there's something to do or a deadline to hit. */
+export function pollDelay(snap: Snapshot | null, quietPolls: number, offset = 0, now = Date.now()): number {
   if (!snap) return 1200;
   const g = snap.game;
-  const myMove = !!g && snap.status === 'playing' && (
-    (g.phase === 'vote' && snap.you.alive && !snap.you.hasVoted) ||
-    (g.presidentId === snap.you.id && g.phase !== 'vote' && g.phase !== 'legislate_chancellor') ||
-    (g.chancellorId === snap.you.id && (g.phase === 'legislate_chancellor' || g.phase === 'veto_proposed'))
-  );
-  if (myMove) return 1200;
-  // Waiting: 2.5s, backing off to 3s after ~10s with no changes (keeps a new move visible within ~3s).
-  return quietPolls >= 4 ? 3000 : 2500;
+  let delay = quietPolls >= 4 ? 3000 : 2500;
+  if (snap.status !== 'playing' || !g) return delay;
+  if (waitingOnYou(snap)) delay = 1200;
+  // Already voted? Get the countdown promptly when the final ballots come in.
+  if (g.pace === 'table' && g.phase === 'vote') delay = 900;
+  const deadline = g.phase === 'vote_reveal' ? g.voteRevealAt : g.phase === 'debate' ? g.phaseEndsAt : undefined;
+  if (deadline === undefined) return delay;
+  const remaining = deadline - (now + offset);
+  // Aim for the reveal deadline without going silent for a long countdown.
+  const deadlineDelay = remaining > 0 ? Math.min(remaining + 100, 3500) : 350;
+  return g.phase === 'vote_reveal' ? deadlineDelay : Math.min(delay, deadlineDelay);
 }

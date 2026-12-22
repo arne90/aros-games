@@ -11,6 +11,16 @@ import { RevokeStamp } from './TableCues';
 import { RolePlate, type RoleView } from './LeadershipPlacards';
 
 export type SeatAction = 'nominate' | 'pick' | 'investigate' | 'execute';
+type Unavailable = 'Locked out' | 'You' | 'Term limit' | 'Already checked';
+const TARGET_ACTION: Partial<Record<NonNullable<Snapshot['game']>['phase'], SeatAction>> = {
+  nominate: 'nominate', exec_pick: 'pick', exec_investigate: 'investigate', exec_execute: 'execute',
+};
+const UNAVAILABLE_TIP: Record<Unavailable, string> = {
+  'Locked out': 'This player is out of the game.',
+  You: 'You must pick another player.',
+  'Term limit': 'This player served on the last elected team.',
+  'Already checked': 'This player has already had a background check.',
+};
 
 interface Props {
   voteReveal: VoteReveal | null;
@@ -43,31 +53,13 @@ export const PlayerCircle = memo(function PlayerCircle({ snapshot, roles, voteRe
   const t = themeOrDefault(snapshot.theme);
   const g = snapshot.game!;
   const moods = useCharacterMoods(snapshot);
-  const isLead = g.presidentId === snapshot.you.id;
-  const seatTarget = isLead && (g.phase === 'nominate' || g.phase === 'exec_pick' || g.phase === 'exec_investigate' || g.phase === 'exec_execute');
-
-  const actionable = (playerId: string): SeatAction | null => {
-    if (!isLead || !g.aliveIds.includes(snapshot.you.id)) return null;
-    if (playerId === snapshot.you.id) return null;
-    if (!g.aliveIds.includes(playerId)) return null;
-    switch (g.phase) {
-      case 'nominate':
-        return g.termLimited.includes(playerId) ? null : 'nominate';
-      case 'exec_pick':
-        return 'pick';
-      case 'exec_investigate':
-        return g.investigatedIds?.includes(playerId) ? null : 'investigate';
-      case 'exec_execute':
-        return 'execute';
-      default:
-        return null;
-    }
-  };
+  const targetAction = g.presidentId === snapshot.you.id && g.aliveIds.includes(snapshot.you.id)
+    ? TARGET_ACTION[g.phase] ?? null : null;
 
   return (
     <div className="zd-seats-wrap -m-1 p-1 overflow-hidden">
       <div
-        data-gaze={seatTarget ? 'seats' : g.phase === 'exec_peek' ? 'peek' : undefined}
+        data-gaze={targetAction ? 'seats' : g.phase === 'exec_peek' ? 'peek' : undefined}
         className="zd-seat-grid"
       >
         {snapshot.players.map((p) => {
@@ -80,7 +72,12 @@ export const PlayerCircle = memo(function PlayerCircle({ snapshot, roles, voteRe
                 ? g.chancellorId === p.id
                 : (g.phase === 'nominate' || g.phase === 'legislate_president' || g.phase === 'veto_proposed' || g.phase.startsWith('exec_')) && g.presidentId === p.id
           );
-          const action = actionable(p.id);
+          const isYou = p.id === snapshot.you.id;
+          const termLimited = g.phase === 'nominate' && g.termLimited.includes(p.id);
+          const investigated = Boolean(g.investigatedIds?.includes(p.id));
+          const unavailable = !targetAction ? null : isDead ? 'Locked out' : isYou ? 'You'
+            : termLimited ? 'Term limit' : targetAction === 'investigate' && investigated ? 'Already checked' : null;
+          const action = unavailable ? null : targetAction;
           const plate = isDead ? null : roles.leadId === p.id ? 'lead' : roles.archId === p.id ? 'arch' : null;
           const canMarkAfk = Boolean(g.markAfkIds?.includes(p.id));
           const canNudge = Boolean(onNudge && !nudgeDisabled && p.id !== snapshot.you.id && g.nudgeTargetIds?.includes(p.id) && !nudged.includes(p.id));
@@ -88,11 +85,11 @@ export const PlayerCircle = memo(function PlayerCircle({ snapshot, roles, voteRe
           return (
             <Seat
               key={p.id} p={p} t={t} mood={mood} isDead={isDead} isWaitingOn={isWaitingOn}
-              isYou={p.id === snapshot.you.id} action={action} onTarget={onTarget}
+              isYou={isYou} action={action} unavailable={unavailable} onTarget={onTarget}
               blocked={Boolean(action && pending)} isPending={pending === p.id}
               showAfk={Boolean(p.afk && !roles.over)}
-              termLimited={g.phase === 'nominate' && g.termLimited.includes(p.id) && !roles.over && !plate && !isDead}
-              investigated={Boolean(g.investigatedIds?.includes(p.id))}
+              termLimited={termLimited && !roles.over && !plate && !isDead}
+              investigated={investigated}
               plate={plate} proposed={plate === 'arch' && roles.proposed} wasRevoked={revoked.includes(p.id)}
               lastVote={lastVote} voteId={lastVote !== undefined ? voteReveal?.id : undefined}
               voteDelay={lastVote !== undefined && voteReveal ? Math.max(0, voteReveal.voters.indexOf(p.id)) * VOTE_STEP_MS : 0}
@@ -114,6 +111,7 @@ interface SeatProps {
   isWaitingOn: boolean;
   isYou: boolean;
   action: SeatAction | null;
+  unavailable: Unavailable | null;
   onTarget: Props['onTarget'];
   blocked: boolean;
   isPending: boolean;
@@ -135,7 +133,7 @@ interface SeatProps {
 }
 
 const Seat = memo(function Seat({
-  p, t, mood, isDead, isWaitingOn, isYou, action, onTarget, blocked, isPending, showAfk,
+  p, t, mood, isDead, isWaitingOn, isYou, action, unavailable, onTarget, blocked, isPending, showAfk,
   termLimited, investigated, plate, proposed, wasRevoked, lastVote, voteId, voteDelay,
   canNudge, nudgeBusy, nudge, canMarkAfk, markAfkBusy, onMarkAfk,
 }: SeatProps) {
@@ -145,21 +143,20 @@ const Seat = memo(function Seat({
         onClick={() => { if (action) onTarget(action, p); }}
         disabled={!action || blocked}
         type="button"
-        className={`zd-seat relative rounded-xl border text-left transition-transform ${t.panelBorder} ${
-          isDead ? 'bg-black/40' : ''
-        } ${
+        title={unavailable ? UNAVAILABLE_TIP[unavailable] : undefined}
+        className={`zd-seat relative rounded-xl border text-left ${action || unavailable ? 'zd-seat-has-target-badge' : ''} ${
           action
-            ? 'hover:ring-2 hover:ring-white/50 motion-safe:hover:-translate-y-0.5 cursor-pointer bg-black/40'
-            : 'bg-black/20 cursor-default'
-        } ${isPending ? 'motion-safe:animate-pulse ring-2 ring-white/50' : ''} ${
-          isWaitingOn ? 'ring-2 ring-amber-400/60' : isYou ? 'ring-1 ring-emerald-400/40' : ''
+            ? 'border-emerald-400 ring-1 ring-inset ring-emerald-400/45 bg-emerald-950/60 enabled:hover:bg-emerald-900/70 enabled:cursor-pointer'
+            : `${t.panelBorder} bg-black/20 cursor-default`
+        } ${isPending ? 'outline outline-2 outline-white/70' : ''} ${
+          unavailable ? 'border-opacity-40' : isWaitingOn ? 'ring-2 ring-amber-400/60' : isYou ? 'ring-1 ring-emerald-400/40' : ''
         }`}
       >
-        {isWaitingOn && <span aria-hidden="true" className="zd-waiting-pulse pointer-events-none absolute inset-0 rounded-xl ring-1 ring-amber-300/70" />}
-        <span className={`zd-seat-portrait shrink-0 ${isDead && mood !== 'revoked' ? 'grayscale opacity-40' : ''}`}>
+        {isWaitingOn && !unavailable && !action && <span aria-hidden="true" className="zd-waiting-pulse pointer-events-none absolute inset-0 rounded-xl ring-1 ring-amber-300/70" />}
+        <span className={`zd-seat-portrait shrink-0 ${(isDead || unavailable) && mood !== 'revoked' ? 'grayscale opacity-40' : ''}`}>
           <CharacterCard equip={p.equipped} size={64} live quiet={isDead || !isWaitingOn} mood={mood} className="!w-9 !h-9 sm:!w-11 sm:!h-11" />
         </span>
-        <div className={`zd-seat-info min-w-0 ${isDead ? 'opacity-50 grayscale' : ''}`}>
+        <div className={`zd-seat-info min-w-0 ${isDead || unavailable ? 'opacity-60 grayscale' : ''}`}>
           <div className={`text-sm lg:text-base font-semibold truncate flex items-center gap-1.5 ${t.text}`}>
             <span className="truncate">{p.name}</span>
             {p.isBot && <Bot className="w-3.5 h-3.5 shrink-0 text-sky-300/80" aria-label="bot" />}
@@ -169,15 +166,15 @@ const Seat = memo(function Seat({
             {showAfk && <span className="flex items-center gap-1 rounded bg-amber-500/15 px-1.5 text-[10px] font-bold text-amber-200">
               <Bot className="h-3 w-3" aria-hidden="true" /> AFK
             </span>}
-            {isDead && (
+            {isDead && !unavailable && (
               <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wide text-red-400">
                 <EyeOff className="w-3 h-3" /> locked out
               </span>
             )}
-            {termLimited && (
+            {termLimited && !unavailable && (
               <span title="Ineligible for Architect nomination under term limits" className="text-[10px] font-medium text-slate-400">Term-limited</span>
             )}
-            {investigated && (
+            {investigated && unavailable !== 'Already checked' && (
               <span className={`text-[10px] ${t.textDim}`}>checked</span>
             )}
             {lastVote !== undefined && (
@@ -191,12 +188,16 @@ const Seat = memo(function Seat({
             )}
           </div>
         </div>
-        {plate && (
-          <span className="zd-seat-plate">
-            <RolePlate kind={plate} proposed={proposed} />
+        {(action || unavailable || plate) && (
+          <span className="zd-seat-plate flex min-w-0 flex-wrap items-center gap-1">
+            {plate && <span className="min-w-[5.5rem] flex-1"><RolePlate kind={plate} proposed={proposed} /></span>}
+            {action && <span className="mx-auto whitespace-nowrap rounded bg-emerald-300 px-2 py-0.5 text-xs font-bold leading-4 text-emerald-950">
+              {isPending ? 'Picking…' : 'Tap to pick'}
+            </span>}
+            {unavailable && <span className="mx-auto whitespace-nowrap rounded border border-white/15 bg-slate-950 px-1.5 py-0.5 text-xs font-medium leading-4 text-slate-300">{unavailable}</span>}
           </span>
         )}
-        {isWaitingOn && <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-amber-400 motion-safe:animate-pulse" aria-label="waiting" />}
+        {isWaitingOn && !unavailable && !action && <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-amber-400 motion-safe:animate-pulse" aria-label="waiting" />}
         {isDead && <Skull className="absolute right-2 top-2 h-3 w-3 text-red-400/60" aria-hidden="true" />}
         {isDead && <RevokeStamp name={p.name} animated={wasRevoked} />}
       </button>

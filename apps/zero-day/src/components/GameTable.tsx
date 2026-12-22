@@ -3,7 +3,12 @@ import { themeOrDefault } from '@/lib/themes';
 import { PolicyBoard } from './PolicyBoard';
 import { SoundToggle } from './SoundToggle';
 import { useTableCues } from '@/lib/useTableCues';
-import { VoteBanner } from './TableCues';
+import { VoteResult } from './TableCues';
+import { QuietTable } from './QuietTable';
+import { RoundTracker } from './RoundTracker';
+import { COACH_KEY, FirstGameCoach } from './FirstGameCoach';
+import { TableTalkPanel } from './TableTalkPanels';
+import { waitingOnYou } from '@/lib/gameCues';
 import { PlayerCircle, type SeatAction } from './PlayerCircle';
 import { Footer } from './Footer';
 import { GameLog } from './GameLog';
@@ -14,7 +19,7 @@ import { LockoutBanner, LockoutModal, NarratorBanner, NudgeToast, isLockedOut, u
 import { EmoteBar, EmoteFloats, useEmoteFloats } from './Emotes';
 import { CharacterAvatar } from '@/lib/characters';
 import { LogOut, Power, BellRing, Loader2, VenetianMask } from 'lucide-react';
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /** Public role state per phase. chancellorId is set at nomination and stays until the round ends. */
 function roleView(g: GameView): RoleView {
@@ -23,7 +28,7 @@ function roleView(g: GameView): RoleView {
   return {
     leadId: g.presidentId,
     archId,
-    proposed: g.phase === 'vote' && !!archId,
+    proposed: (g.phase === 'debate' || g.phase === 'vote' || g.phase === 'vote_reveal') && !!archId,
     awaiting: g.phase === 'nominate' && !archId,
     over: false,
   };
@@ -39,13 +44,14 @@ interface Props {
   onPlayAgain: () => void;
   onLeave: (decrypt?: boolean) => void;
   busy: boolean;
+  clockOffset: number;
   pending: string | null;
   error: string | null;
   latestEmote: { from: string; emoji: string } | null;
 }
 
 export const GameTable = memo(function GameTable({
-  snapshot, onMove, onEmote, onNudge, onMarkAfk, onBack, onPlayAgain, onLeave, busy, pending, error, latestEmote,
+  snapshot, onMove, onEmote, onNudge, onMarkAfk, onBack, onPlayAgain, onLeave, busy, pending, error, latestEmote, clockOffset,
 }: Props) {
   const t = themeOrDefault(snapshot.theme);
   const g = snapshot.game!;
@@ -54,6 +60,21 @@ export const GameTable = memo(function GameTable({
   const { vote, revoked } = useTableCues(snapshot);
   const [confirmExecute, setConfirmExecute] = useState<PublicPlayer | null>(null);
   const [peekRole, setPeekRole] = useState(false);
+  const [showCoach, setShowCoach] = useState(() => {
+    try { return localStorage.getItem(COACH_KEY) !== '1'; } catch { return true; }
+  });
+  const [expandedPhase, setExpandedPhase] = useState<GameView['phase'] | null>(null);
+  const previous = useRef(g.phase);
+  const myMove = waitingOnYou(snapshot);
+  const wasMyMove = useRef(myMove);
+  const tablePace = g.pace === 'table';
+  const quiet = tablePace && !myMove && g.phase !== 'game_over' && expandedPhase !== g.phase;
+  useEffect(() => {
+    if (previous.current !== g.phase) setExpandedPhase(null);
+    previous.current = g.phase;
+    if (tablePace && myMove && !wasMyMove.current && !document.hidden) navigator.vibrate?.(80);
+    wasMyMove.current = myMove;
+  }, [g.phase, myMove, tablePace]);
 
   const you = snapshot.you;
   const lockedOut = isLockedOut(snapshot);
@@ -65,17 +86,67 @@ export const GameTable = memo(function GameTable({
   const myVoteIn = g.phase === 'vote' && Boolean(you.hasVoted);
 
   const handleTarget = useCallback((action: SeatAction, player: PublicPlayer) => {
-    if (action === 'execute') setConfirmExecute(player);
+    if (action === 'execute' && !tablePace) setConfirmExecute(player);
     else onMove(action, { playerId: player.id });
-  }, [onMove]);
+  }, [onMove, tablePace]);
+
+  const roleAvailable = you.role !== undefined;
+  const phasePanel = <TableTalkPanel snapshot={snapshot} clockOffset={clockOffset} busy={busy} onMove={onMove} />;
+  const result = <VoteResult snapshot={snapshot} cue={vote} />;
+  const afk = you.afk && snapshot.status === 'playing' && (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
+      <p>{g.practice ? 'A bot is covering your seat. This game earns practice rewards.' : 'Your seat is marked AFK. Return before a bot moves to keep standard rewards.'}</p>
+      <button type="button" disabled={busy} onClick={onBack} className="rounded-lg bg-amber-300 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-50">I&apos;m back</button>
+    </div>
+  );
+  const actionError = error && g.phase !== 'game_over' && (
+    <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</div>
+  );
+  const investigated = you.wasInvestigated && (
+    <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-200">
+      The Team Lead just ran a background check on you.
+    </div>
+  );
+
+  const intelKey = you.sawCards || you.investigation ? JSON.stringify([you.sawCards, you.investigation]) : null;
+  const intelPhase = `${snapshot.code}:${g.startedAt}:${g.phase}:${g.phaseStartedAt ?? g.presidentId}`;
+  const [intelSeen, setIntelSeen] = useState({ key: intelKey, phase: intelPhase });
+  // Track the phase in which this result first appeared, not the phase in which
+  // the power was used: both powers advance the phase as they return the result.
+  const newIntel = intelSeen.key !== intelKey;
+  const freshIntel = intelKey !== null && (newIntel || intelSeen.phase === intelPhase);
+  if (newIntel) setIntelSeen({ key: intelKey, phase: intelPhase });
+
+  const intelContent = (
+    <div className="space-y-3 pt-2">
+      {you.sawCards && <PeekResult cards={you.sawCards} />}
+      {you.investigation && (
+        <InvestigationResult
+          role={you.investigation.role}
+          targetName={snapshot.players.find((p) => p.id === you.investigation!.targetId)?.name ?? 'Unknown'}
+        />
+      )}
+    </div>
+  );
+  const privateIntel = g.phase !== 'game_over' && intelKey !== null && (freshIntel ? (
+    <section aria-label="Your private intel" className="rounded-lg border border-sky-400/60 bg-sky-950/60 px-3 py-2">
+      <h2 className="text-sm font-bold text-sky-200">Your private intel</h2>
+      {intelContent}
+    </section>
+  ) : (
+    <details open={!tablePace} key={intelKey} className="rounded-lg border border-sky-400/25 bg-sky-950/30 px-2.5 py-1.5">
+      <summary className="cursor-pointer text-xs font-semibold text-sky-200">{you.sawCards ? 'Private intel · inspected cards' : 'Private intel · background check'}</summary>
+      {intelContent}
+    </details>
+  ));
 
   return (
-    <div className={`relative isolate min-h-screen ${t.bg}`}>
-      <div aria-hidden="true" className={`absolute inset-0 -z-10 pointer-events-none zd-crt ${t.ambience}`} />
-      <div className="zd-table-shell">
-        <header className={`zd-table-header ${t.bg}`}>
+    <div className={`relative isolate min-h-screen ${quiet ? 'bg-slate-950' : t.bg}`}>
+      {!quiet && <div aria-hidden="true" className={`absolute inset-0 -z-10 pointer-events-none zd-crt ${t.ambience}`} />}
+      <div className="zd-table-shell" data-table-phase={g.phase}>
+        <header className={`zd-table-header ${quiet ? 'bg-slate-950' : t.bg}`}>
           <div className="flex min-w-0 items-center gap-2">
-            {me && <CharacterAvatar equip={me.equipped} size={56} className="!w-9 !h-9 shrink-0" />}
+            {me && <CharacterAvatar equip={me.equipped} size={56} quiet={quiet} className="!w-9 !h-9 shrink-0" />}
             <div className="min-w-0">
               <div className={`text-sm font-bold leading-tight ${t.text}`}>{snapshot.code}</div>
               <div className={`truncate text-[11px] leading-tight ${t.textDim}`}>{isSpectator ? 'Locked out — watching' : 'Zero Day'}</div>
@@ -83,7 +154,7 @@ export const GameTable = memo(function GameTable({
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <SoundToggle className={`${t.panelBorder} ${t.textDim} !p-2`} />
-            {you.role !== undefined && (
+            {!quiet && roleAvailable && (
               <button
                 type="button"
                 onClick={() => setPeekRole(true)}
@@ -95,7 +166,7 @@ export const GameTable = memo(function GameTable({
                 <span className="hidden lg:inline">Role</span>
               </button>
             )}
-            <EmoteBar onEmote={onEmote} disabled={lockedOut} />
+            {!quiet && <EmoteBar onEmote={onEmote} disabled={lockedOut} />}
             {snapshot.you.isHost && g.phase !== 'game_over' && (
               <button
                 type="button"
@@ -124,120 +195,107 @@ export const GameTable = memo(function GameTable({
           </div>
         </header>
 
-        <LeadershipBar snapshot={snapshot} roles={roles} />
+        {quiet ? (
+          <QuietTable game={g} onMyRole={roleAvailable ? () => setPeekRole(true) : undefined}
+            onShowTable={() => setExpandedPhase(g.phase)}>
+            <PhaseHint snapshot={snapshot} quiet />
+            {phasePanel}
+            {result}
+            {afk}
+            {lockedOut && <LockoutBanner />}
+            {investigated}
+            {privateIntel}
+            {actionError}
+          </QuietTable>
+        ) : <>
+          <LeadershipBar snapshot={snapshot} roles={roles} />
+          {g.phase !== 'game_over' && <RoundTracker phase={g.phase} pace={g.pace} />}
 
-        <div className="zd-table-grid" data-phase={g.phase}>
-          <div className="zd-table-main">
-            <section className="zd-table-board" aria-label="Policy board">
-              <div className="relative">
+          <div className="zd-table-grid" data-phase={g.phase}>
+            <div className="zd-table-main">
+              <section className="zd-table-board" aria-label="Policy board">
                 <PolicyBoard key={g.startedAt} snapshot={snapshot} />
-                {vote && g.phase !== 'game_over' && <VoteBanner vote={vote} />}
-              </div>
-            </section>
+              </section>
 
-            {g.story && g.phase !== 'game_over' && (
-              <div className="zd-table-narrator">
-                <NarratorBanner line={narration} />
-              </div>
-            )}
+              {g.story && g.phase !== 'game_over' && (
+                <div className="zd-table-narrator">
+                  <NarratorBanner line={narration} />
+                </div>
+              )}
 
-            <section className="zd-table-seats" aria-labelledby="zd-seats-h">
-              <h2 id="zd-seats-h" className="zd-table-heading">Table seats</h2>
-              <PlayerCircle
-                snapshot={snapshot}
-                roles={roles}
-                voteReveal={vote}
-                revoked={revoked}
-                pending={pending}
-                onTarget={handleTarget}
-                onMarkAfk={onMarkAfk}
-                onNudge={onNudge}
-                nudgeDisabled={lockedOut}
-                busy={busy}
-              />
-            </section>
+              <section className="zd-table-seats" aria-labelledby="zd-seats-h">
+                <h2 id="zd-seats-h" className="zd-table-heading">Table seats</h2>
+                <PlayerCircle
+                  snapshot={snapshot}
+                  roles={roles}
+                  voteReveal={vote}
+                  revoked={revoked}
+                  pending={pending}
+                  onTarget={handleTarget}
+                  onMarkAfk={onMarkAfk}
+                  onNudge={onNudge}
+                  nudgeDisabled={lockedOut}
+                  busy={busy}
+                />
+              </section>
+            </div>
+
+            <div className="zd-table-rail">
+              <section className={`zd-table-action ${t.bg}`} aria-labelledby="zd-action-h">
+                <div className="relative">
+                  <h2 id="zd-action-h" className="zd-table-heading">{g.phase === 'game_over' ? 'Match result' : 'Current action'}</h2>
+                  {busy && <Loader2 className="absolute right-0 top-0 h-4 w-4 motion-safe:animate-spin text-slate-400" role="status" aria-label="Sending move" />}
+                </div>
+                <div className="zd-table-action-body space-y-2">
+                  {result}
+                  {g.phase === 'game_over' && (
+                    <GameOver snapshot={snapshot} revoked={revoked} busy={busy} error={error} onPlayAgain={onPlayAgain} onLeave={onLeave} />
+                  )}
+                  {lockedOut && <LockoutBanner />}
+                  <PhaseHint snapshot={snapshot} />
+                  {phasePanel}
+                  {afk}
+                  {investigated}
+                  {actionError}
+
+                  {/* Secret knowledge */}
+                  <HandPanel snapshot={snapshot} busy={busy} onDiscard={(i) => onMove('discard', { cardIdx: i })} onEnact={(i) => onMove('enact', { cardIdx: i })} onVeto={() => onMove('veto')} />
+                  {g.phase === 'vote' && !isSpectator && !myVoteIn && (
+                    <VotePanel snapshot={snapshot} busy={busy} onVote={(approve) => onMove('vote', { approve })} />
+                  )}
+                  {g.phase === 'veto_proposed' && (
+                    <VetoPanel snapshot={snapshot} busy={busy} onDecide={(accept) => onMove('veto_decision', { accept })} />
+                  )}
+                  {you.willPeek && g.phase === 'exec_peek' && (
+                    <button
+                      onClick={() => onMove('peek')}
+                      disabled={busy}
+                      className={`w-full ${t.panel} border rounded-2xl p-4 text-sm font-semibold ${t.text} hover:bg-white/5 disabled:opacity-40`}
+                    >
+                      Inspect the next 3 cards
+                    </button>
+                  )}
+                  {privateIntel}
+                </div>
+              </section>
+
+              <section className="zd-table-log" aria-label="Game log">
+                <GameLog snapshot={snapshot} />
+              </section>
+            </div>
           </div>
-
-          <div className="zd-table-rail">
-            <section className={`zd-table-action ${t.bg}`} aria-labelledby="zd-action-h">
-              <div className="relative">
-                <h2 id="zd-action-h" className="zd-table-heading">{g.phase === 'game_over' ? 'Match result' : 'Current action'}</h2>
-                {busy && <Loader2 className="absolute right-0 top-0 h-4 w-4 motion-safe:animate-spin text-slate-400" role="status" aria-label="Sending move" />}
-              </div>
-              <div className="zd-table-action-body space-y-2">
-                {g.phase === 'game_over' && (
-                  <GameOver snapshot={snapshot} vote={vote} revoked={revoked} busy={busy} error={error} onPlayAgain={onPlayAgain} onLeave={onLeave} />
-                )}
-                {lockedOut && <LockoutBanner />}
-                <PhaseHint snapshot={snapshot} />
-                {you.afk && snapshot.status === 'playing' && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-                    <p>{g.practice ? 'A bot is covering your seat. This game earns practice rewards.' : 'Your seat is marked AFK. Return before a bot moves to keep standard rewards.'}</p>
-                    <button type="button" disabled={busy} onClick={onBack} className="rounded-lg bg-amber-300 px-3 py-1.5 font-bold text-slate-950 disabled:opacity-50">I&apos;m back</button>
-                  </div>
-                )}
-
-                {you.wasInvestigated && (
-                  <div className="text-sm text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
-                    The Team Lead just ran a background check on you.
-                  </div>
-                )}
-
-                {error && g.phase !== 'game_over' && (
-                  <div role="alert" className="text-sm text-red-400 bg-red-500/10 border border-red-500/30 rounded-lg px-3 py-2">
-                    {error}
-                  </div>
-                )}
-
-                {/* Secret knowledge */}
-                <HandPanel snapshot={snapshot} busy={busy} onDiscard={(i) => onMove('discard', { cardIdx: i })} onEnact={(i) => onMove('enact', { cardIdx: i })} onVeto={() => onMove('veto')} />
-                {g.phase === 'vote' && !isSpectator && !myVoteIn && (
-                  <VotePanel snapshot={snapshot} busy={busy} onVote={(approve) => onMove('vote', { approve })} />
-                )}
-                {g.phase === 'veto_proposed' && (
-                  <VetoPanel snapshot={snapshot} busy={busy} onDecide={(accept) => onMove('veto_decision', { accept })} />
-                )}
-                {you.willPeek && g.phase === 'exec_peek' && (
-                  <button
-                    onClick={() => onMove('peek')}
-                    disabled={busy}
-                    className={`w-full ${t.panel} border rounded-2xl p-4 text-sm font-semibold ${t.text} hover:bg-white/5 disabled:opacity-40`}
-                  >
-                    Inspect the next 3 cards
-                  </button>
-                )}
-                {g.phase !== 'game_over' && (you.sawCards || you.investigation) && (
-                  <details open key={you.sawCards ? `peek:${you.sawCards.join()}` : `inv:${you.investigation?.targetId}`} className="rounded-lg border border-sky-400/25 bg-sky-950/30 px-2.5 py-1.5">
-                    <summary className="cursor-pointer text-xs font-semibold text-sky-200">{you.sawCards ? 'Private intel · inspected cards' : 'Private intel · background check'}</summary>
-                    <div className="space-y-3 pt-2">
-                      {you.sawCards && <PeekResult cards={you.sawCards} />}
-                      {you.investigation && (
-                        <InvestigationResult
-                          role={you.investigation.role}
-                          targetName={snapshot.players.find((p) => p.id === you.investigation!.targetId)?.name ?? 'Unknown'}
-                        />
-                      )}
-                    </div>
-                  </details>
-                )}
-              </div>
-            </section>
-
-            <section className="zd-table-log" aria-label="Game log">
-              <GameLog snapshot={snapshot} />
-            </section>
-          </div>
-        </div>
-        {g.phase === 'game_over' && <Footer />}
+          {g.phase === 'game_over' && <Footer />}
+        </>}
       </div>
 
       {you.role !== undefined && !lockedOut && g.phase !== 'game_over' && (
-        <RoleReveal key={`reveal-${snapshot.code}-${g.startedAt ?? ''}-${you.role}`} snapshot={snapshot} />
+        showCoach ? <FirstGameCoach onDone={() => setShowCoach(false)} /> :
+          <RoleReveal key={`reveal-${snapshot.code}-${g.startedAt ?? ''}-${you.role}`} snapshot={snapshot} />
       )}
 
       {peekRole && you.role !== undefined && <RolePeek snapshot={snapshot} onClose={() => setPeekRole(false)} />}
 
-      <EmoteFloats floats={floats} />
+      {!quiet && <EmoteFloats floats={floats} />}
       <NudgeToast alert={!lockedOut && g.waitingIds?.includes(you.id) ? nudgeAlert : null} />
       {lockedOut && g.phase !== 'game_over' && <LockoutModal key={`${snapshot.code}:${g.startedAt ?? ''}:${you.id}`} snapshot={snapshot} />}
 

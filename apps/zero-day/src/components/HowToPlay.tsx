@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { Terminal, ShieldAlert, Vote, LayoutGrid, Check, EyeOff, X } from 'lucide-react';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { Terminal, Crown, MessagesSquare, Vote, Layers, ShieldCheck, Zap, LayoutGrid, X, ChevronDown } from 'lucide-react';
 import { THEMES } from '@/lib/themes';
+import { PowerSchedule } from './PolicyBoard';
+import { RoundTracker } from './RoundTracker';
+import { Term } from './Term';
 
 interface Props {
   theme: string;
@@ -20,30 +23,32 @@ function useBodyScrollLock() {
   }, []);
 }
 
-const TABS = [
-  { id: 'goal', name: 'The Goal', icon: ShieldAlert },
-  { id: 'round', name: 'A Round', icon: Vote },
-  { id: 'powers', name: 'Powers', icon: Zap },
-  { id: 'win', name: 'Winning', icon: Check },
-  { id: 'table', name: 'Table Rules', icon: EyeOff },
+const WALKTHROUGH = [
+  { Icon: Crown, title: 'Nominate', description: <><Term id="team-lead">Team Lead</Term> picks an <Term id="architect">Architect</Term>.</> },
+  { Icon: MessagesSquare, title: <Term id="debate">Debate</Term>, description: 'In Table talk, discuss whether to trust the pair.' },
+  { Icon: Vote, title: 'Vote', description: 'Everyone in play votes. The ballots are revealed together.' },
+  { Icon: Layers, title: 'Discard', description: 'The Lead draws three cards and discards one face down.' },
+  { Icon: ShieldCheck, title: 'Enact', description: 'The Architect plays one of the two remaining cards.' },
+  { Icon: Zap, title: 'Use a power', description: <>An <Term id="exploit">Exploit</Term> can give the Lead a power.</> },
 ];
 
-function Zap({ className }: { className?: string }) {
+function RuleSection({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+    <details className="rounded-lg border border-white/15 bg-black/20">
+      <summary className="group flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 font-semibold hover:bg-white/5 [&::-webkit-details-marker]:hidden">
+        {title}<ChevronDown className="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      <div className="space-y-2 border-t border-white/10 px-3 py-2.5">{children}</div>
+    </details>
   );
 }
 
 /** The full-screen rules modal: owns its backdrop, scroll lock, Escape and close button. */
 export function HowToPlay({ theme, onThemeChange, canChangeTheme, onClose }: Props) {
-  const [tab, setTab] = useState('goal');
   const t = THEMES[theme] ?? THEMES.terminal;
   const closeRef = useRef<HTMLButtonElement>(null);
   useBodyScrollLock();
   useEffect(() => {
-    // Return focus to whatever opened the rules once they close.
     const opener = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
     return () => opener?.focus?.();
@@ -55,144 +60,86 @@ export function HowToPlay({ theme, onThemeChange, canChangeTheme, onClose }: Pro
   }, [onClose]);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center sm:p-4" onClick={onClose}>
-    <div
-      role="dialog" aria-modal="true" aria-labelledby="zd-rules-title"
-      onClick={(e) => e.stopPropagation()}
-      className={`${t.panel} relative flex w-full max-w-2xl flex-col border rounded-t-2xl sm:rounded-2xl max-h-[92vh] max-h-[92dvh] sm:max-h-[90vh]`}
-    >
-      {/* The header stays put while the rules scroll, so the close button is always in reach. */}
-      <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-5 py-3 sm:px-6 sm:py-4">
-        <Terminal className={`w-6 h-6 shrink-0 ${t.accent}`} />
-        <h2 id="zd-rules-title" className={`min-w-0 flex-1 text-xl sm:text-2xl font-bold ${t.text}`}>How to Play Zero Day</h2>
-        <button ref={closeRef} type="button" onClick={onClose} aria-label="Close how to play"
-          className={`-mr-1 grid size-11 shrink-0 place-items-center rounded-xl border border-white/15 ${t.text} hover:bg-white/10`}>
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4 sm:px-6 sm:pb-6">
-
-      <div className="flex gap-2 mb-5 flex-wrap">
-        {TABS.map((tabDef) => (
-          <button
-            key={tabDef.id}
-            onClick={() => setTab(tabDef.id)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-              tab === tabDef.id
-                ? 'bg-white/10 text-white'
-                : `${t.textDim} hover:bg-white/5`
-            }`}
-          >
-            <tabDef.icon className="w-4 h-4" />
-            {tabDef.name}
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/95 sm:items-center sm:p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-labelledby="zd-rules-title" onClick={(e) => e.stopPropagation()}
+        className={`${t.panel} relative flex max-h-[92vh] max-h-[92dvh] w-full max-w-2xl flex-col rounded-t-2xl border sm:max-h-[90vh] sm:rounded-2xl`}>
+        <div className="flex shrink-0 items-center gap-3 border-b border-white/10 px-4 py-3 sm:px-6 sm:py-4">
+          <Terminal className={`size-6 shrink-0 ${t.accent}`} aria-hidden="true" />
+          <h2 id="zd-rules-title" className={`min-w-0 flex-1 text-xl font-bold sm:text-2xl ${t.text}`}>How to Play Zero Day</h2>
+          <button ref={closeRef} type="button" onClick={onClose} aria-label="Close how to play"
+            className={`grid size-11 shrink-0 place-items-center rounded-xl border border-white/15 ${t.text} hover:bg-white/10`}>
+            <X className="size-5" aria-hidden="true" />
           </button>
-        ))}
-      </div>
-
-      <div className={`text-sm leading-relaxed space-y-3 ${t.text}`}>
-        {tab === 'goal' && (
-          <>
-            <p>
-              Everyone at the table is a hacker in the same crew — but some of you are secretly
-              <span className="text-red-400 font-semibold"> Black Hats</span> sabotaging the Mainframe.
-              The rest are <span className="text-emerald-400 font-semibold">White Hats</span> trying to keep it patched.
-            </p>
-            <p>
-              Among the Black Hats hides the <span className="text-red-400 font-semibold">Root</span> — their leader.
-              White Hats win by pushing 5 Security Patches — or by revoking the Root&apos;s access.
-              Black Hats win by landing 6 Zero-Day Exploits — or by making the Root the Architect
-              once enough Exploits are on the board.
-            </p>
-            <p className={t.textDim}>
-              5–6 players: Root knows their one ally. 7+ players: Root is on their own.
-            </p>
-          </>
-        )}
-        {tab === 'round' && (
-          <>
-            <p><strong>1. Nominate.</strong> The Team Lead picks an Architect. Term limits apply — the last Team Lead and Architect can&apos;t repeat immediately (with 5 or fewer players alive, only the last Architect is blocked).</p>
-            <p><strong>2. Vote.</strong> Everyone votes yes or no at once. Majority yes elects the team. Three failed votes in a row: the top card of the deck is enacted automatically.</p>
-            <p><strong>3. Legislate.</strong> The Lead draws 3 cards, secretly discards 1, passes 2 to the Architect. The Architect discards 1 and enacts the other — Patch or Exploit.</p>
-            <p><strong>4. Powers.</strong> Exploits on the board grant the Lead dangerous powers: background checks, deck peeks, hand-picking the next Lead, and revoking access.</p>
-          </>
-        )}
-        {tab === 'powers' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className={`${t.textDim} text-left`}>
-                  <th className="py-2 pr-4">Exploits</th>
-                  <th className="py-2 pr-4">5–6 players</th>
-                  <th className="py-2 pr-4">7–8 players</th>
-                  <th className="py-2">9–10 players</th>
-                </tr>
-              </thead>
-              <tbody className={t.text}>
-                {[
-                  ['1st', '—', '—', 'Investigate'],
-                  ['2nd', '—', 'Investigate', 'Investigate'],
-                  ['3rd', 'Peek', 'Hand-pick Lead', 'Hand-pick Lead'],
-                  ['4th', 'Revoke', 'Revoke', 'Revoke'],
-                  ['5th', 'Revoke + Veto', 'Revoke + Veto', 'Revoke + Veto'],
-                ].map((row) => (
-                  <tr key={row[0]} className="border-t border-white/10">
-                    {row.map((cell, i) => (
-                      <td key={i} className={`py-2 pr-4 ${i === 0 ? 'font-semibold' : ''}`}>{cell}</td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className={`mt-3 ${t.textDim}`}>
-              <strong>Investigate:</strong> secretly see one player&apos;s true team. <strong>Peek:</strong> secretly see the next 3 cards.
-              <strong> Hand-pick:</strong> choose who leads next. <strong>Revoke:</strong> lock a player out of the game.
-              If they were the Root, White Hats win instantly. <strong>Veto:</strong> the Architect can propose scrapping the whole hand; if the Lead agrees, nothing is enacted, but the failed-vote tracker still advances by one.
-            </p>
-          </div>
-        )}
-        {tab === 'win' && (
-          <>
-            <p><span className="text-emerald-400 font-semibold">White Hats win</span> when 5 Security Patches are enacted, or when the Root&apos;s access is revoked.</p>
-            <p><span className="text-red-400 font-semibold">Black Hats win</span> when 6 Zero-Day Exploits are enacted, or when the Root is elected Architect once 3 or more Exploits are on the board.</p>
-            <p className={t.textDim}>At game over, every role is revealed.</p>
-          </>
-        )}
-        {tab === 'table' && (
-          <>
-            <p><span className="text-red-400 font-semibold">If you are locked out:</span> don&apos;t speak, react or hint. That includes at a live table. Your role stays secret. Watch until the game ends. Reactions and nudges are switched off for you.</p>
-            <p><strong>No showing cards.</strong> Your hand and any peek or background-check result are for your eyes only. Say what you like, but never show the screen.</p>
-            <p><strong>The Root stays hidden.</strong> Nobody reveals their role during the game, and the Root never admits to it.</p>
-            <p><strong>Slow table?</strong> After a player has been waiting to act for 20 seconds, any other active player can nudge their seat. The nudge is a quiet ping on that player&apos;s screen. Each seat can be nudged once every 15 seconds by the same player.</p>
-            <p><strong>Storyteller and balance.</strong> The host can switch on a text storyteller that sets the scene for each game, and can adjust the Black Hat count and the number of Exploit cards in the deck within safe limits. After one side wins three games in a row, the lobby suggests a rebalance if a legal change is available.</p>
-          </>
-        )}
-      </div>
-
-      {canChangeTheme && (
-        <div className="mt-6 pt-4 border-t border-white/10">
-          <div className={`flex items-center gap-2 text-sm ${t.textDim} mb-2`}>
-            <LayoutGrid className="w-4 h-4" />
-            Host: pick the room&apos;s look
-          </div>
-          <div className="flex gap-2 flex-wrap">
-            {Object.values(THEMES).map((th) => (
-              <button
-                key={th.id}
-                onClick={() => onThemeChange(th.id)}
-                className={`px-3 py-1.5 rounded-lg text-sm border transition-all ${
-                  theme === th.id
-                    ? `${th.patchColor} ${th.patchText} border-transparent font-semibold`
-                    : `${t.panelBorder} ${t.text} hover:bg-white/5`
-                }`}
-              >
-                {th.name}
-              </button>
-            ))}
-          </div>
         </div>
-      )}
+        <div className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 text-sm leading-relaxed sm:px-6 sm:pb-6 ${t.text}`}>
+          <h3 className="mb-2 text-lg font-bold">One round</h3>
+          <ol role="list" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {WALKTHROUGH.map(({ Icon, title, description }, i) => (
+              <li key={i} className="min-w-0 rounded-xl border border-emerald-400/20 bg-emerald-950/25 p-2.5 sm:p-3">
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-emerald-300">
+                  <Icon className="size-5" aria-hidden="true" />
+                  <span className="font-mono text-xs" aria-hidden="true">0{i + 1}</span>
+                </div>
+                <h4 className="font-bold">{title}</h4>
+                <p className="mt-0.5 text-xs leading-snug text-slate-300 sm:text-sm">{description}</p>
+              </li>
+            ))}
+          </ol>
+          <p className="mt-3 text-xs leading-snug text-slate-300 sm:text-sm">
+            <strong>Table talk</strong> pauses for discussion; <strong>Quick play</strong> skips those pauses.
+          </p>
+          <div className="mb-5 mt-3">
+            <p className="mb-1 text-xs text-slate-300">On the table, the round tracker shows where you are:</p>
+            <RoundTracker phase="vote" pace="table" />
+          </div>
+
+          <h3 className="mb-2 text-base font-bold">Full rules</h3>
+          <div className="space-y-2">
+            <RuleSection title="Teams & winning">
+              <p><Term id="white-hat">White Hats</Term> win by enacting five <Term id="patch">Patches</Term> or by locking out the <Term id="root">Root</Term>.</p>
+              <p><Term id="black-hat">Black Hats</Term> win by enacting six <Term id="exploit">Exploits</Term>. If three or more Exploits are on the board and the Root is elected Architect, Black Hats win immediately.</p>
+              <p>Black Hats know their allies, including the Root. At tables of 5–6, the Root also knows their allies; at tables of 7+, the Root knows no one. All roles are revealed at game over.</p>
+            </RuleSection>
+            <RuleSection title="Nominations, votes & cards">
+              <p><strong>Term limits:</strong> The last elected Team Lead and Architect can’t be nominated as Architect. With five or fewer players still in, only the previous Architect is blocked.</p>
+              <p>A majority of players still in the game must approve the pair. If they don’t, the Lead seat moves on. At three <Term id="failed-votes">failed votes</Term>, the top card is played automatically, no power is used, and term limits reset.</p>
+              <p>If the pair is elected, they choose a card in secret. Afterward, Table talk gives them time to make <Term id="claims">Claims</Term> before any power is used or the next round starts.</p>
+              <p>After five Exploits, the Architect can suggest a <Term id="veto">Veto</Term>. If the Lead refuses, the Architect must play a card.</p>
+            </RuleSection>
+            <RuleSection title="Exploit powers">
+              <p>The power depends on the number of people who started the game, even if some have been locked out.</p>
+              {([['5–6', 5], ['7–8', 7], ['9–10', 9]] as const).map(([range, players]) => (
+                <RuleSection key={range} title={`${range} players`}><PowerSchedule players={players} /></RuleSection>
+              ))}
+              <p>In Table talk, a player picked for <Term id="revoke">Revoke</Term> gets last words before the Lead confirms.</p>
+            </RuleSection>
+            <RuleSection title="At the table">
+              <p><strong>Keep private info private.</strong> Never show your role, hand, <Term id="deck-peek">Deck peek</Term>, or <Term id="background-check">Background check</Term> result. You can say what you saw without showing the screen.</p>
+              <p><strong>Locked out?</strong> Don’t speak, react, or hint, even in person. Keep your role secret and watch until the game ends.</p>
+              <p><strong>Waiting too long?</strong> After 20 seconds, any other active player can nudge a seat with a quiet ping. Each player can nudge the same seat once every 15 seconds.</p>
+              <p><strong>Storyteller and balance.</strong> The host can turn on a text storyteller and adjust the Black Hat count and Exploit deck size within the lobby’s limits. The lobby suggests a rebalance when one side has won three games in a row and a legal change is available.</p>
+            </RuleSection>
+          </div>
+
+          {canChangeTheme && (
+            <div className="mt-6 border-t border-white/10 pt-4">
+              <div className={`mb-2 flex items-center gap-2 text-sm ${t.textDim}`}>
+                <LayoutGrid className="size-4" aria-hidden="true" /> Host: pick the room&apos;s look
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {Object.values(THEMES).map((th) => (
+                  <button key={th.id} type="button" aria-pressed={theme === th.id} onClick={() => onThemeChange(th.id)}
+                    className={`rounded-lg border px-3 py-1.5 text-sm ${theme === th.id
+                      ? `${th.patchColor} ${th.patchText} border-transparent font-semibold`
+                      : `${t.panelBorder} ${t.text} hover:bg-white/5`}`}>
+                    {th.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
-    </div>
     </div>
   );
 }

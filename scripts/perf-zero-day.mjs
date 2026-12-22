@@ -11,6 +11,8 @@ const executablePath = process.env.PLAYWRIGHT_CHROMIUM_PATH ?? join(home,
   'Library/Caches/ms-playwright/chromium_headless_shell-1217/chrome-headless-shell-mac-arm64/chrome-headless-shell');
 const appUrl = process.env.PERF_APP_URL ?? 'http://127.0.0.1:4821/zero-day/';
 const apiUrl = process.env.PERF_GAME_API_URL ?? 'http://127.0.0.1:5001/demo-zeroday/europe-west1/game';
+const pace = process.env.PERF_PACE ?? 'quick';
+const expandTable = process.env.PERF_TABLE_VIEW === 'full';
 const seconds = Number(process.env.PERF_SECONDS ?? 60);
 const shotDir = process.env.PERF_SHOT_DIR;
 const cpuRate = 4;
@@ -20,10 +22,14 @@ const round = (n) => Number(n.toFixed(3));
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 const shotOnly = process.argv.includes('--screenshots-only');
 
+if (pace !== 'quick' && pace !== 'table') throw new Error('PERF_PACE must be quick or table');
 if (!Number.isFinite(seconds) || seconds < 1) throw new Error('PERF_SECONDS must be at least one second');
 if (shotOnly && !shotDir) throw new Error('Set PERF_SHOT_DIR for --screenshots-only');
 
 async function dismissRole(page) {
+  const skip = button(page, 'Skip intro');
+  await skip.or(button(page, 'Reveal my role')).waitFor();
+  if (await skip.isVisible()) await skip.click();
   await button(page, 'Reveal my role').click();
   await button(page, 'Continue to the table').click();
 }
@@ -38,6 +44,9 @@ async function startPractice(browser) {
   await button(host, 'Create the room').click();
   const copy = host.getByRole('button', { name: /^Copy room code / });
   const code = (await copy.getAttribute('aria-label')).split(' ').at(-1);
+  const paceChoice = host.getByRole('radio', { name: pace === 'quick' ? /^Quick play/ : /^Table talk/ });
+  if (!await paceChoice.isChecked()) await paceChoice.click();
+  await host.getByText('Host options', { exact: true }).click();
   for (let bots = 4; bots < 8; bots++) {
     await host.getByText(`Bots (${bots} seated)`, { exact: true }).waitFor();
     await button(host, 'Add a bot').click();
@@ -56,10 +65,11 @@ async function startPractice(browser) {
   for (let attempt = 0; attempt < 60; attempt++) {
     await button(host, 'Start the heist').click();
     await dismissRole(host);
-    if (await host.getByText('Pick an Architect from the seats.', { exact: true }).isVisible()) {
+    if (await host.getByRole('heading', { name: 'Your move: Nominate an Architect' }).isVisible()) {
       await dismissRole(viewer);
       await viewer.getByText('They are nominating an Architect.', { exact: true }).waitFor();
-      await viewer.getByRole('heading', { name: 'Table seats' }).waitFor();
+      if (pace === 'table' && expandTable) await button(viewer, 'Show table').click();
+      await viewer.getByRole('heading', { name: pace === 'table' && !expandTable ? 'Eyes up — talk it out' : 'Table seats' }).waitFor();
       return { viewer, cdp };
     }
     host.once('dialog', (dialog) => dialog.accept());
@@ -115,7 +125,8 @@ async function measure(page, cdp) {
     .reduce((sum, event) => sum + event.dur / 1000, 0);
   await page.getByText('They are nominating an Architect.', { exact: true }).waitFor({ timeout: 1000 });
   return {
-    scenario: 'Waiting for the human lead to nominate (2 humans, 8 bots)', viewport, cpuRate,
+    scenario: 'Waiting for the human lead to nominate (2 humans, 8 bots)', pace,
+    view: pace === 'table' && !expandTable ? 'quiet' : 'full', viewport, cpuRate,
     seconds: round(duration), animationSamples,
     animationsMean: round(animationSamples.reduce((a, b) => a + b, 0) / animationSamples.length),
     gameApiRequests: requests.size, gameApiRequestsPerMinute: round(requests.size * 60 / duration),

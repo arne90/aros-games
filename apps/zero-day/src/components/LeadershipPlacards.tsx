@@ -1,6 +1,7 @@
 import { Crown, Hammer } from 'lucide-react';
 import type { Snapshot } from '@/lib/types';
 import './LeadershipPlacards.css';
+import { Term } from './Term';
 
 export type RoleView = {
   leadId: string | null;
@@ -32,14 +33,14 @@ export function LeadershipBar({ snapshot, roles }: { snapshot: Snapshot; roles: 
       <div className={`zd-slot ${lead ? '' : 'zd-slot-idle'}`}>
         <Crown className="h-5 w-5 shrink-0" aria-hidden="true" />
         <div className="min-w-0">
-          <div className="zd-slot-kicker">Team Lead</div>
+          <div className="zd-slot-kicker"><Term id="team-lead">Team Lead</Term></div>
           <div title={lead ?? undefined} className={`zd-slot-name truncate ${lead ? '' : 'zd-slot-name-pending'}`}>{lead ?? '—'}</div>
         </div>
       </div>
       <div className={`zd-slot zd-slot-arch ${arch ? '' : 'zd-slot-idle'} ${roles.proposed ? 'zd-slot-proposed' : ''}`}>
         <Hammer className="h-5 w-5 shrink-0" aria-hidden="true" />
         <div className="min-w-0">
-          <div className="zd-slot-kicker">{roles.proposed ? 'Proposed Architect' : 'Architect'}</div>
+          <div className="zd-slot-kicker"><Term id="architect">{roles.proposed ? 'Proposed Architect' : 'Architect'}</Term></div>
           <div title={arch ?? undefined} className={`zd-slot-name truncate ${arch ? '' : 'zd-slot-name-pending'}`}>
             {arch ?? (roles.awaiting ? 'Not yet chosen' : '—')}
           </div>

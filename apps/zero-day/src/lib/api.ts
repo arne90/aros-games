@@ -5,6 +5,8 @@ import { getFirebaseAuth } from '@aros-games/firebase';
 import { readFirebaseConfig } from './firebaseConfig';
 import { readLegacyGuestWallet } from './session';
 
+export const CLIENT_VERSION = 2;
+
 export class GameApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -33,7 +35,7 @@ async function post(body: Record<string, unknown>, expectedAccount?: string | nu
   if (user && !user.isAnonymous && 'walletId' in body) body.guestWalletId = readLegacyGuestWallet();
   try {
     if (user) headers.Authorization = `Bearer ${await user.getIdToken()}`;
-    return await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal });
+    return await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...body, clientVersion: CLIENT_VERSION }), signal });
   } catch {
     throw new Error('Could not reach the game server. Check your connection.');
   }

@@ -10,17 +10,43 @@ import { pickNarration, type NarratorMoment } from './stories';
 export type Side = 'white' | 'black';
 export type RoleKind = 'white' | 'black' | 'root';
 export type WinReason = 'patches' | 'root_locked_out' | 'exploits' | 'root_elected';
+export type Pace = 'table' | 'quick';
+export type DebateSeconds = 0 | 30 | 60 | 90;
+
+export const TABLE_TALK_CLIENT_VERSION = 2;
+
+/** Cached clients cannot advance a table-talk game as Lead. Opt in on create. */
+export function newRoomPace(clientVersion: unknown): Pace {
+  return typeof clientVersion === 'number' && Number.isInteger(clientVersion) && clientVersion >= TABLE_TALK_CLIENT_VERSION
+    ? 'table' : 'quick';
+}
+
+export const isPace = (value: unknown): value is Pace => value === 'table' || value === 'quick';
+export const isDebateSeconds = (value: unknown): value is DebateSeconds => value === 0 || value === 30 || value === 60 || value === 90;
+
 export type Phase =
   | 'nominate'
+  | 'debate'
   | 'vote'
+  | 'vote_reveal'
   | 'legislate_president'
   | 'legislate_chancellor'
   | 'veto_proposed'
+  | 'claims'
   | 'exec_investigate'
   | 'exec_peek'
   | 'exec_pick'
   | 'exec_execute'
+  | 'last_words'
   | 'game_over';
+
+// Only fields resolveVote (including chaos) can modify. This is server-only.
+export type BallotResolution = Pick<State,
+  'phase' | 'log' | 'narration' | 'hand' | 'deck' | 'discard' | 'lastVotes' | 'votes' |
+  'lastPresidentId' | 'lastChancellorId' | 'presidentId' | 'chancellorId' | 'leadIdx' |
+  'failCount' | 'patchCount' | 'exploitCount' | 'winner' | 'winReason' |
+  'lastInvestigation' | 'sawCards' | 'pickedLeadId' | 'powerTarget' | 'vetoRequested'
+>;
 
 export interface State {
   deck: Side[];
@@ -36,6 +62,12 @@ export interface State {
   lastPresidentId: string | null;
   lastChancellorId: string | null;
   phase: Phase;
+  pace?: Pace; // Missing on games started before table-talk pacing; those stay quick.
+  debateSeconds?: DebateSeconds;
+  phaseEndsAt?: number; // Set only during timed debate.
+  voteRevealAt?: number; // Pending or most recently resolved ballot's reveal time.
+  pendingResolution?: BallotResolution;
+  pendingTargetId?: string;
   failCount: number;
   hand: Side[] | null; // president's hand
   chancellorHand: Side[] | null;
@@ -59,6 +91,8 @@ export interface State {
   everAfk?: string[];
   log: string[];
 }
+
+export const phaseStartedAt = (state: State) => state.phaseStartedAt ?? state.startedAt;
 
 export interface NudgeEvent {
   id: string;
@@ -170,7 +204,10 @@ function dealRoles(ids: string[], blackCount: number): Record<string, RoleKind> 
   return roles;
 }
 
-export function startGame(playerIds: string[], blackBonus: BlackBonus = 0, story: string | null = null, exploitBonus: ExploitBonus = 0): State {
+export function startGame(
+  playerIds: string[], blackBonus: BlackBonus = 0, story: string | null = null, exploitBonus: ExploitBonus = 0,
+  { pace = 'quick', debateSeconds = 0 }: { pace?: Pace; debateSeconds?: DebateSeconds } = {},
+): State {
   const { teamCounts } = teamBalance(playerIds.length, blackBonus);
   const leadIdx = randomInt(playerIds.length);
   const startedAt = Date.now();
@@ -188,6 +225,8 @@ export function startGame(playerIds: string[], blackBonus: BlackBonus = 0, story
     lastPresidentId: null,
     lastChancellorId: null,
     phase: 'nominate',
+    pace,
+    debateSeconds,
     failCount: 0,
     hand: null,
     chancellorHand: null,

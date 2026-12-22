@@ -6,6 +6,7 @@
  */
 import {
   type State,
+  type BallotResolution,
   type Side,
   TOTAL_PATCH,
   TOTAL_EXPLOIT,
@@ -113,9 +114,19 @@ function enact(state: State, card: Side, fromChaos = false) {
   finishIfWon(state);
   if (state.phase === 'game_over') return;
 
+  if (!fromChaos && state.pace === 'table') {
+    state.phase = 'claims';
+    log(state, 'Team Lead and Architect: tell the table what you saw.');
+    narrate(state, 'claims');
+    return;
+  }
+  afterPolicy(state, card, fromChaos);
+}
+
+function afterPolicy(state: State, card: Side, fromChaos = false) {
   // Powers depend on the starting table size, not on how many are still in.
-  const power = !fromChaos ? powerForExploit(state.exploitCount, state.order.length) : null;
-  if (card === 'black' && power) {
+  const power = !fromChaos && card === 'black' ? powerForExploit(state.exploitCount, state.order.length) : null;
+  if (power) {
     state.phase =
       power === 'investigate' ? 'exec_investigate'
       : power === 'peek' ? 'exec_peek'
@@ -126,7 +137,7 @@ function enact(state: State, card: Side, fromChaos = false) {
   endRound(state);
 }
 
-export function nominate(state: State, actorId: string, chancellorId: string | undefined): ActResult {
+export function nominate(state: State, actorId: string, chancellorId: string | undefined, now = Date.now()): ActResult {
   if (state.phase !== 'nominate') return err('Not accepting nominations right now.');
   if (actorId !== state.presidentId) return err('Only the Team Lead nominates.');
   if (!isSeated(state, chancellorId)) return err('That player is not seated at this table.');
@@ -137,9 +148,73 @@ export function nominate(state: State, actorId: string, chancellorId: string | u
   }
   state.chancellorId = chancellorId;
   state.votes = {};
-  state.phase = 'vote';
-  log(state, 'The Team Lead nominated a new Architect. Voting opens.');
+  if (state.pace === 'table') {
+    state.phase = 'debate';
+    if (state.debateSeconds) state.phaseEndsAt = now + state.debateSeconds * 1000;
+    log(state, 'A new Architect is nominated. Make your case: is this team safe?');
+    narrate(state, 'debate');
+  } else {
+    state.phase = 'vote';
+    log(state, 'The Team Lead nominated a new Architect. Voting opens.');
+  }
   return {};
+}
+
+function openVote(state: State, timedOut = false) {
+  delete state.phaseEndsAt;
+  state.phase = 'vote';
+  log(state, timedOut ? 'Debate time is up. Voting opens.' : 'The Team Lead called the vote.');
+}
+
+function callVote(state: State, actorId: string): ActResult {
+  if (state.phase !== 'debate') return err('No debate in progress.');
+  if (actorId !== state.presidentId) return err('Only the Team Lead calls the vote.');
+  openVote(state);
+  return {};
+}
+
+const VOTE_REVEAL_MS = 3_000;
+
+export function timedPhaseAt(state: State): number | undefined {
+  if (state.phase === 'debate') return state.phaseEndsAt;
+  if (state.phase === 'vote_reveal') return state.voteRevealAt;
+  return undefined;
+}
+
+// Keep ballots sealed in the outward state until the server deadline. The
+// prepared outcome makes every read consistent even when a draw reshuffles.
+export function advanceTimedPhase(state: State, nameOf: NameLookup, now = Date.now()): boolean {
+  const deadline = timedPhaseAt(state);
+  if (deadline === undefined || now < deadline) return false;
+  if (state.phase === 'debate') openVote(state, true);
+  else if (state.pendingResolution) {
+    Object.assign(state, structuredClone(state.pendingResolution));
+    delete state.pendingResolution;
+  } else {
+    // Table-talk games that sealed ballots before this code was deployed.
+    resolveVote(state, nameOf);
+  }
+  state.phaseStartedAt = deadline;
+  return true;
+}
+
+/** A pure view of an expired debate or a prepared ballot, before any write. */
+export function projectTimedPhase(state: State, now: number): State {
+  const deadline = timedPhaseAt(state);
+  if (deadline === undefined || now < deadline || (state.phase === 'vote_reveal' && !state.pendingResolution)) return state;
+  const projected = { ...state, log: [...state.log] };
+  advanceTimedPhase(projected, (id) => id, now);
+  return projected;
+}
+
+export function voteView(state: State) {
+  const revealing = state.phase === 'vote_reveal';
+  return {
+    lastVotes: revealing ? null : state.lastVotes ?? null,
+    votedCount: state.votes ? Object.keys(state.votes).length : null,
+    votedIds: state.phase === 'vote' || revealing ? Object.keys(state.votes ?? {}) : [],
+    voteRevealAt: state.voteRevealAt,
+  };
 }
 
 export function vote(
@@ -147,6 +222,7 @@ export function vote(
   playerId: string,
   approve: boolean,
   nameOf: NameLookup,
+  now = Date.now(),
 ): ActResult {
   if (state.phase !== 'vote') return err('No vote in progress.');
   if (state.dead.includes(playerId)) return err('Locked-out players cannot vote.');
@@ -154,10 +230,34 @@ export function vote(
   const votes = state.votes ?? {};
   votes[playerId] = approve;
   state.votes = votes;
-  const voters = alivePlayers(state);
-  if (voters.some((id) => !(id in votes))) return {};
+  if (alivePlayers(state).some((id) => !(id in votes))) return {};
 
-  // All votes in — resolve.
+  if (state.pace === 'table') {
+    state.phase = 'vote_reveal';
+    state.voteRevealAt = now + VOTE_REVEAL_MS;
+    log(state, 'Ballots sealed. Stand by for the tally.');
+    narrate(state, 'vote_reveal');
+    state.pendingResolution = prepareResolution(state, nameOf);
+  } else {
+    resolveVote(state, nameOf);
+  }
+  return {};
+}
+
+function prepareResolution(state: State, nameOf: NameLookup): BallotResolution {
+  const next = structuredClone(state);
+  resolveVote(next, nameOf);
+  const { phase, log, narration, hand, deck, discard, lastVotes, votes, lastPresidentId, lastChancellorId,
+    presidentId, chancellorId, leadIdx, failCount, patchCount, exploitCount, winner, winReason,
+    lastInvestigation, sawCards, pickedLeadId, powerTarget, vetoRequested } = next;
+  return { phase, log, narration, hand, deck, discard, lastVotes, votes, lastPresidentId, lastChancellorId,
+    presidentId, chancellorId, leadIdx, failCount, patchCount, exploitCount, winner, winReason,
+    lastInvestigation, sawCards, pickedLeadId, powerTarget, vetoRequested };
+}
+
+function resolveVote(state: State, nameOf: NameLookup) {
+  const votes = state.votes!;
+  const voters = alivePlayers(state);
   let yes = 0;
   for (const v of Object.values(votes)) if (v) yes++;
   const passed = yes * 2 > voters.length;
@@ -171,12 +271,12 @@ export function vote(
     log(state, `The vote failed (${tally}).`);
     if (state.failCount >= 3) {
       chaos(state);
-      return {};
+      return;
     }
     state.leadIdx = nextLeadSeat(state, state.leadIdx);
     state.presidentId = state.order[state.leadIdx];
     state.phase = 'nominate';
-    return {};
+    return;
   }
 
   log(state, `The vote passed (${tally}). ${nameOf(state.chancellorId!)} is the new Architect.`);
@@ -185,11 +285,10 @@ export function vote(
   if (state.exploitCount >= ROOT_ELECTION_EXPLOITS && state.roles[state.chancellorId!] === 'root') {
     log(state, `Root revealed: ${nameOf(state.chancellorId!)}. The Black Hats seized the Mainframe.`);
     finish(state, 'black', 'root_elected');
-    return {};
+    return;
   }
   state.phase = 'legislate_president';
   state.hand = draw(state, 3);
-  return {};
 }
 
 export function presidentDiscard(state: State, actorId: string, cardIdx: number): ActResult {
@@ -214,6 +313,14 @@ export function chancellorEnact(state: State, actorId: string, cardIdx: number):
   state.discard.push(...state.chancellorHand);
   state.chancellorHand = null;
   enact(state, card);
+  return {};
+}
+
+function continueClaims(state: State, actorId: string): ActResult {
+  if (state.phase !== 'claims') return err('No claims to close.');
+  if (actorId !== state.presidentId) return err('Only the Team Lead moves on from claims.');
+  // Only a government enactment enters claims, after appending to history.
+  afterPolicy(state, state.history!.at(-1)!.card);
   return {};
 }
 
@@ -259,18 +366,42 @@ export function execute(state: State, actorId: string, targetId: string | undefi
   if (!isSeated(state, targetId)) return err('That player is not seated at this table.');
   if (targetId === actorId) return err('You cannot revoke your own access.');
   if (state.dead.includes(targetId)) return err('Already locked out.');
+  if (state.pace === 'table') {
+    state.pendingTargetId = targetId;
+    state.phase = 'last_words';
+    log(state, `Last words: ${nameOf(targetId)} has the floor.`);
+    narrate(state, 'last_words');
+    return {};
+  }
+  revoke(state, targetId, nameOf);
+  return {};
+}
+
+function decideRevoke(state: State, actorId: string, confirm: boolean, nameOf: NameLookup): ActResult {
+  if (state.phase !== 'last_words' || !state.pendingTargetId) return err('No revocation to confirm.');
+  if (actorId !== state.presidentId) return err('Only the Team Lead decides the revoke.');
+  const targetId = state.pendingTargetId;
+  delete state.pendingTargetId;
+  if (confirm) revoke(state, targetId, nameOf);
+  else {
+    state.phase = 'exec_execute';
+    log(state, 'The Team Lead withdrew the revoke. Select a target again.');
+  }
+  return {};
+}
+
+function revoke(state: State, targetId: string, nameOf: NameLookup) {
   state.dead.push(targetId);
   const wasRoot = state.roles[targetId] === 'root';
   if (wasRoot) {
     log(state, `Access revoked: ${nameOf(targetId)} was the Root!`);
     narrate(state, 'lockout');
     finish(state, 'white', 'root_locked_out');
-    return {};
+    return;
   }
   log(state, `Access revoked: ${nameOf(targetId)} was cut off from the terminal.`);
   narrate(state, 'lockout');
   endRound(state);
-  return {};
 }
 
 export function proposeVeto(state: State, actorId: string): ActResult {
@@ -315,18 +446,22 @@ export interface MoveInput {
   accept?: boolean;
 }
 
-export function dispatch(state: State, actorId: string, m: MoveInput, nameOf: NameLookup): ActResult {
+export function dispatch(state: State, actorId: string, m: MoveInput, nameOf: NameLookup, now = Date.now()): ActResult {
   const targetId = m.playerId;
   const cardIdx = Number(m.cardIdx ?? -1);
   switch (m.move) {
-    case 'nominate': return nominate(state, actorId, targetId);
-    case 'vote': return vote(state, actorId, Boolean(m.approve), nameOf);
+    case 'nominate': return nominate(state, actorId, targetId, now);
+    case 'call_vote': return callVote(state, actorId);
+    case 'vote': return vote(state, actorId, Boolean(m.approve), nameOf, now);
     case 'discard': return presidentDiscard(state, actorId, cardIdx);
     case 'enact': return chancellorEnact(state, actorId, cardIdx);
+    case 'continue': return continueClaims(state, actorId);
     case 'investigate': return investigate(state, actorId, targetId, nameOf);
     case 'peek': return peek(state, actorId);
     case 'pick': return pickLead(state, actorId, targetId, nameOf);
     case 'execute': return execute(state, actorId, targetId, nameOf);
+    case 'confirm_execute': return decideRevoke(state, actorId, true, nameOf);
+    case 'cancel_execute': return decideRevoke(state, actorId, false, nameOf);
     case 'veto': return proposeVeto(state, actorId);
     case 'veto_decision': return vetoDecision(state, actorId, Boolean(m.accept));
     default: return { error: 'Unknown move.' };

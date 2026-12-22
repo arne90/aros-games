@@ -41,7 +41,7 @@ export function HandPanel({ snapshot, onDiscard, onEnact, onVeto, busy }: {
   return (
     <>
       {hand.length > 0 && (
-        <div className={`${t.panel} border rounded-xl p-2`}>
+        <div role="group" aria-label="Your hand" className={`${t.panel} border rounded-xl p-2`}>
           <div className={`text-xs font-semibold ${t.text} mb-1.5 flex items-center gap-2`}>
             {isDiscard ? <Crown className="w-4 h-4 text-amber-300" /> : <Hammer className="w-4 h-4 text-sky-300" />}
             {isDiscard ? 'Pick one to BURY' : 'Pick one to ENACT'}
